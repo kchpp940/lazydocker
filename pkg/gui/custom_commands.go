@@ -24,11 +24,11 @@ func (gui *Gui) createCommandMenu(customCommands []config.CustomCommand, command
 
 			// if we have a command for attaching, we attach and return the subprocess error
 			if command.Attach {
-				return gui.runSubprocess(gui.OSCommand.ExecutableFromString(resolvedCommand))
+				return gui.runSubprocess(gui.DockerCommand.executableFromString(resolvedCommand))
 			}
 
 			return gui.WithWaitingStatus(waitingStatus, func() error {
-				if err := gui.OSCommand.RunCommand(resolvedCommand); err != nil {
+				if err := gui.DockerCommand.runCommand(resolvedCommand); err != nil {
 					return gui.createErrorPanel(err.Error())
 				}
 				return nil

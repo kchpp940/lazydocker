@@ -33,10 +33,79 @@ const (
 	dockerHostEnvKey = "DOCKER_HOST"
 )
 
-// IsLocalProject returns true if the given identity matches the local project.
-func (c *DockerCommand) IsLocalProject(identity ComposeProjectIdentity) bool {
-	local, _ := NewComposeProjectIdentity(c.LocalProjectName, c.Config.ComposeFiles)
-	return identity.Matches(local)
+// DockerHostSession owns the complete lifecycle of the docker host:
+// resolving it from env/context, opening an SSH tunnel when needed,
+// and providing the effective host for both the docker client and
+// subprocess commands.
+//
+// It is the single source of truth for the effective host. Subprocesses
+// (docker compose, custom commands) receive the host via a per-command
+// environment overlay — no process-global environment is touched.
+type DockerHostSession struct {
+	// EffectiveHost is the host the docker client should connect to.
+	// It is either the host resolved from the environment/context or
+	// a local unix socket URL forwarded over SSH.
+	EffectiveHost string
+
+	// cleanup releases the SSH tunnel (if any).
+	cleanup func() error
+}
+
+// Close releases all resources held by the session. It is safe to call
+// Close multiple times; subsequent calls are no-ops.
+func (s *DockerHostSession) Close() error {
+	if s == nil || s.cleanup == nil {
+		return nil
+	}
+	err := s.cleanup()
+	s.cleanup = nil
+	return err
+}
+
+// EffectiveEnv returns a list of environment variables (in the form
+// "KEY=value") that should be applied to subprocess commands so they
+// talk to the same docker daemon as the client.
+//
+// Example:
+//
+//	cmd.Env = append(os.Environ(), session.EffectiveEnv()...)
+func (s *DockerHostSession) EffectiveEnv() []string {
+	if s == nil || s.EffectiveHost == "" {
+		return nil
+	}
+	return []string{dockerHostEnvKey + "=" + s.EffectiveHost}
+}
+
+// newDockerHostSession resolves the docker host and, if it is an ssh://
+// URL, establishes a tunnel. No process-global environment is modified;
+// callers use EffectiveHost for the client and EffectiveEnv() to pass
+// the host to individual subprocess commands.
+func newDockerHostSession(osCommand *OSCommand) (*DockerHostSession, error) {
+	host, err := determineDockerHost()
+	if err != nil {
+		ogLog.Printf("> could not determine host %v", err)
+	}
+
+	// Ask the SSH handler to open a tunnel when the resolved host is
+	// an ssh:// URL. The handler does not touch the environment.
+	tunnelCloser, effectiveHost, err := ssh.NewSSHHandler(osCommand).MaybeCreateSSHTunnel(host)
+	if err != nil {
+		return nil, err
+	}
+
+	closed := false
+	cleanup := func() error {
+		if closed {
+			return nil
+		}
+		closed = true
+		return tunnelCloser.Close()
+	}
+
+	return &DockerHostSession{
+		EffectiveHost: effectiveHost,
+		cleanup:       cleanup,
+	}, nil
 }
 
 // DockerCommand is our main docker interface
@@ -53,7 +122,11 @@ type DockerCommand struct {
 	ContainerMutex   deadlock.Mutex
 	ServiceMutex     deadlock.Mutex
 
-	Closers []io.Closer
+	// hostSession owns the effective docker host, the SSH tunnel (if
+	// any) and the environment restoration logic. It is the single
+	// source of truth for host-related state; nothing else in
+	// DockerCommand should track the host, tunnel or env state.
+	hostSession *DockerHostSession
 }
 
 var _ io.Closer = &DockerCommand{}
@@ -61,6 +134,11 @@ var _ io.Closer = &DockerCommand{}
 // LimitedDockerCommand is a stripped-down DockerCommand with just the methods the container/service/image might need
 type LimitedDockerCommand interface {
 	NewCommandObject(CommandObject) CommandObject
+	RunCommand(command string) error
+	RunCommandWithOutput(command string) (string, error)
+	RunCommandWithOutputContext(ctx context.Context, command string) (string, error)
+	ExecutableFromString(command string) *exec.Cmd
+	RunCustomCommand(command string) *exec.Cmd
 }
 
 // CommandObject is what we pass to our template resolvers when we are running a custom command. We do not guarantee that all fields will be populated: just the ones that make sense for the current context
@@ -79,21 +157,12 @@ func (c *DockerCommand) NewCommandObject(obj CommandObject) CommandObject {
 	defaultObj := CommandObject{DockerCompose: c.Config.UserConfig.CommandTemplates.DockerCompose}
 	_ = mergo.Merge(&defaultObj, obj)
 
-	// When operating on a specific project, include -p and -f flags so that
-	// docker compose targets the correct project with the correct compose files.
-	// Priority: Service > Project > local project (from -p/-f flags)
-	var identity ComposeProjectIdentity
-	if obj.Service != nil && !obj.Service.ProjectIdentity.IsEmpty() {
-		identity = obj.Service.ProjectIdentity
-	} else if obj.Project != nil && !obj.Project.Identity.IsEmpty() {
-		identity = obj.Project.Identity
-	} else {
-		// Use local project identity as fallback
-		identity, _ = NewComposeProjectIdentity(c.LocalProjectName, c.Config.ComposeFiles)
-	}
-
-	if !identity.IsEmpty() {
-		defaultObj.DockerCompose += identity.ComposeArgs()
+	// When operating on a specific project, include -p flag so that
+	// docker compose targets the correct project.
+	if obj.Service != nil && obj.Service.ProjectName != "" {
+		defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Service.ProjectName)
+	} else if obj.Project != nil && obj.Project.Name != "" {
+		defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Project.Name)
 	}
 
 	return defaultObj
@@ -116,32 +185,18 @@ func newDockerClient(dockerHost string) (*client.Client, error) {
 
 // NewDockerCommand it runs docker commands
 func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.TranslationSet, config *config.AppConfig, errorChan chan error) (*DockerCommand, error) {
-	dockerHost, err := determineDockerHost()
-	if err != nil {
-		ogLog.Printf("> could not determine host %v", err)
-	}
-
-	// NOTE: Inject the determined docker host to the environment. This allows the
-	//       `SSHHandler.HandleSSHDockerHost()` to create a local unix socket tunneled
-	//       over SSH to the specified ssh host.
-	if strings.HasPrefix(dockerHost, "ssh://") {
-		os.Setenv(dockerHostEnvKey, dockerHost)
-	}
-
-	tunnelCloser, err := ssh.NewSSHHandler(osCommand).HandleSSHDockerHost()
+	// All host-related concerns (resolution, SSH tunnel, env
+	// snapshot/restore) are delegated to DockerHostSession.
+	// NewDockerCommand only consumes the effective host and the
+	// cleanup closure — it never touches DOCKER_HOST directly.
+	hostSession, err := newDockerHostSession(osCommand)
 	if err != nil {
 		ogLog.Fatal(err)
 	}
 
-	// Retrieve the docker host from the environment which could have been set by
-	// the `SSHHandler.HandleSSHDockerHost()` and override `dockerHost`.
-	dockerHostFromEnv := os.Getenv(dockerHostEnvKey)
-	if dockerHostFromEnv != "" {
-		dockerHost = dockerHostFromEnv
-	}
-
-	cli, err := newDockerClient(dockerHost)
+	cli, err := newDockerClient(hostSession.EffectiveHost)
 	if err != nil {
+		_ = hostSession.Close()
 		ogLog.Fatal(err)
 	}
 
@@ -153,20 +208,12 @@ func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.Translat
 		Client:                 cli,
 		ErrorChan:              errorChan,
 		InDockerComposeProject: true,
-		Closers:                []io.Closer{tunnelCloser},
+		hostSession:            hostSession,
 	}
 
 	dockerCommand.setDockerComposeCommand(config)
 
-	// When the user passes -p, treat it as the local project so the
-	// project/services panels still appear and filtering is applied.
-	// Set this before CheckDockerComposeConfig so the check uses the
-	// correct project identity.
-	if config.ProjectName != "" {
-		dockerCommand.LocalProjectName = config.ProjectName
-	}
-
-	err = osCommand.RunCommand(
+	err = dockerCommand.RunCommand(
 		utils.ApplyTemplate(
 			config.UserConfig.CommandTemplates.CheckDockerComposeConfig,
 			dockerCommand.NewCommandObject(CommandObject{}),
@@ -175,6 +222,14 @@ func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.Translat
 	if err != nil {
 		dockerCommand.InDockerComposeProject = false
 		log.Warn(err.Error())
+	}
+
+	// When the user passes -p outside of a compose directory, treat it as the
+	// local project so the project/services panels still appear and filtering
+	// is applied. Inside a compose dir, LocalProjectName is derived from
+	// container labels later in RefreshContainersAndServices.
+	if !dockerCommand.InDockerComposeProject && config.ProjectName != "" {
+		dockerCommand.LocalProjectName = config.ProjectName
 	}
 
 	return dockerCommand, nil
@@ -194,14 +249,47 @@ func (c *DockerCommand) setDockerComposeCommand(config *config.AppConfig) {
 	}
 
 	// it's possible that a user is still using docker-compose, so we'll check if 'docker comopose' is available, and if not, we'll fall back to 'docker-compose'
-	err := c.OSCommand.RunCommand("docker compose version")
+	err := c.RunCommand("docker compose version")
 	if err != nil {
 		config.UserConfig.CommandTemplates.DockerCompose = "docker-compose"
 	}
 }
 
 func (c *DockerCommand) Close() error {
-	return utils.CloseMany(c.Closers)
+	// All cleanup (SSH tunnel teardown, DOCKER_HOST restoration) is
+	// owned and performed by the host session. We just delegate to it.
+	return c.hostSession.Close()
+}
+
+// RunCommand runs a docker/compose command with the host session's
+// DOCKER_HOST applied as a per-command environment variable. This
+// ensures the subprocess talks to the same daemon as our client
+// without touching the process-global environment.
+func (c *DockerCommand) RunCommand(command string) error {
+	return c.OSCommand.RunCommandWithEnv(command, c.hostSession.EffectiveEnv())
+}
+
+// RunCommandWithOutput is like RunCommand but returns the command output.
+func (c *DockerCommand) RunCommandWithOutput(command string) (string, error) {
+	return c.OSCommand.RunCommandWithOutputWithEnv(command, c.hostSession.EffectiveEnv())
+}
+
+// RunCommandWithOutputContext is like RunCommandWithOutput but with a context.
+func (c *DockerCommand) RunCommandWithOutputContext(ctx context.Context, command string) (string, error) {
+	return c.OSCommand.RunCommandWithOutputContextWithEnv(ctx, command, c.hostSession.EffectiveEnv())
+}
+
+// ExecutableFromString creates an exec.Cmd from a command string, with
+// the host session's DOCKER_HOST applied as a per-command environment
+// variable.
+func (c *DockerCommand) ExecutableFromString(command string) *exec.Cmd {
+	return c.OSCommand.ExecutableFromStringWithEnv(command, c.hostSession.EffectiveEnv())
+}
+
+// RunCustomCommand creates an exec.Cmd for a custom command with the
+// host session's DOCKER_HOST applied.
+func (c *DockerCommand) RunCustomCommand(command string) *exec.Cmd {
+	return c.OSCommand.RunCustomCommandWithEnv(command, c.hostSession.EffectiveEnv())
 }
 
 func (c *DockerCommand) CreateClientStatMonitor(container *Container) {
@@ -247,40 +335,39 @@ func (c *DockerCommand) RefreshContainersAndServices(currentContainers []*Contai
 		return nil, nil, err
 	}
 
-	// Determine the local project name as early as possible so that
-	// GetServices() and mergeServices() can rely on it. If -p was passed,
-	// LocalProjectName is already set in NewDockerCommand. Otherwise,
-	// derive it from container labels (handles `name:` directives in compose
-	// files) or fall back to the directory name.
-	if c.LocalProjectName == "" && c.InDockerComposeProject {
-		for _, ctr := range containers {
-			if ctr.ProjectIdentity.Name == "" || ctr.ServiceName == "" {
-				continue
-			}
-			c.LocalProjectName = ctr.ProjectIdentity.Name
-			break
-		}
-		if c.LocalProjectName == "" && c.Config.ProjectDir != "" {
-			c.LocalProjectName = filepath.Base(c.Config.ProjectDir)
-		}
-	}
-
 	// Derive services from container labels (covers all projects)
 	services := c.GetServicesFromContainers(containers)
 
-	// Get compose services. When project-scoped via -p outside a compose
-	// directory, we try to query services using the -p flag. When inside
-	// a compose directory, use the regular docker compose config command.
 	var composeServices []*Service
 	if c.InDockerComposeProject {
 		composeServices, err = c.GetServices()
 		if err != nil {
 			c.Log.Warn("Failed to get compose services: " + err.Error())
 		}
-	} else if c.Config.ProjectName != "" {
-		composeServices, err = c.GetServicesWithProject(c.Config.ProjectName)
-		if err != nil {
-			c.Log.Warn("Failed to get compose services for project " + c.Config.ProjectName + ": " + err.Error())
+	}
+
+	// Determine the local project name before merging services, since
+	// mergeServices needs it. We match compose service names against container
+	// labels to handle cases where the project name differs from the directory
+	// name (e.g. a `name:` directive in the compose file).
+	if c.LocalProjectName == "" && c.InDockerComposeProject && composeServices != nil {
+		for _, ctr := range containers {
+			if ctr.ProjectName == "" || ctr.ServiceName == "" {
+				continue
+			}
+			for _, svc := range composeServices {
+				if ctr.ServiceName == svc.Name {
+					c.LocalProjectName = ctr.ProjectName
+					break
+				}
+			}
+			if c.LocalProjectName != "" {
+				break
+			}
+		}
+		// Fall back to directory name
+		if c.LocalProjectName == "" && c.Config.ProjectDir != "" {
+			c.LocalProjectName = filepath.Base(c.Config.ProjectDir)
 		}
 	}
 
@@ -297,55 +384,51 @@ func (c *DockerCommand) RefreshContainersAndServices(currentContainers []*Contai
 
 // GetServicesFromContainers derives services from container labels for all projects
 func (c *DockerCommand) GetServicesFromContainers(containers []*Container) []*Service {
-	// Use project identity key to avoid duplicates
-	seen := make(map[string]bool)
+	// Use project+service as key to avoid duplicates
+	type serviceKey struct {
+		project string
+		service string
+	}
+	seen := make(map[serviceKey]bool)
 	services := make([]*Service, 0, len(containers))
 
 	for _, ctr := range containers {
-		if ctr.ServiceName == "" || ctr.OneOff || ctr.ProjectIdentity.IsEmpty() {
+		if ctr.ServiceName == "" || ctr.OneOff {
 			continue
 		}
-		identity := ctr.ProjectIdentity
-		// Ensure compose files are included if we have them
-		if len(identity.ComposeFiles) == 0 && len(c.Config.ComposeFiles) > 0 {
-			identity.ComposeFiles = c.Config.ComposeFiles
-		}
-		key := identity.MakeServiceID(ctr.ServiceName)
+		key := serviceKey{project: ctr.ProjectName, service: ctr.ServiceName}
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
 		services = append(services, &Service{
-			Name:            ctr.ServiceName,
-			ID:              key,
-			ProjectIdentity: identity,
-			OSCommand:       c.OSCommand,
-			Log:             c.Log,
-			DockerCommand:   c,
+			Name:          ctr.ServiceName,
+			ID:            ctr.ProjectName + "-" + ctr.ServiceName,
+			ProjectName:   ctr.ProjectName,
+			OSCommand:     c.OSCommand,
+			Log:           c.Log,
+			DockerCommand: c,
 		})
 	}
 
 	return services
 }
 
-// mergeServices merges compose services (which may lack ProjectIdentity) with
+// mergeServices merges compose services (which may lack ProjectName) with
 // container-derived services. Compose services take priority because they
 // include services without running containers.
 func (c *DockerCommand) mergeServices(containerServices []*Service, composeServices []*Service) []*Service {
-	localIdentity, _ := NewComposeProjectIdentity(c.LocalProjectName, c.Config.ComposeFiles)
-
-	// Set project identity on compose services
+	// Set project name on compose services
 	for _, svc := range composeServices {
-		if svc.ProjectIdentity.IsEmpty() {
-			svc.ProjectIdentity = localIdentity
+		if svc.ProjectName == "" {
+			svc.ProjectName = c.LocalProjectName
 		}
-		svc.ID = svc.ProjectIdentity.MakeServiceID(svc.Name)
 	}
 
-	// Build a set of compose service identity keys for dedup
-	composeServiceKeys := make(map[string]bool)
+	// Build a set of compose service names for the local project
+	composeServiceNames := make(map[string]bool)
 	for _, svc := range composeServices {
-		composeServiceKeys[svc.ProjectIdentity.MakeServiceID(svc.Name)] = true
+		composeServiceNames[svc.Name] = true
 	}
 
 	// Start with compose services, then add container-derived services
@@ -354,7 +437,7 @@ func (c *DockerCommand) mergeServices(containerServices []*Service, composeServi
 	result = append(result, composeServices...)
 
 	for _, svc := range containerServices {
-		if composeServiceKeys[svc.ProjectIdentity.MakeServiceID(svc.Name)] {
+		if svc.ProjectName == c.LocalProjectName && composeServiceNames[svc.Name] {
 			continue // already covered by compose service
 		}
 		result = append(result, svc)
@@ -368,44 +451,20 @@ func (c *DockerCommand) GetProjectNames(containers []*Container) []string {
 	seen := make(map[string]bool)
 	var names []string
 	for _, ctr := range containers {
-		if ctr.ProjectIdentity.Name != "" && !seen[ctr.ProjectIdentity.Name] {
-			seen[ctr.ProjectIdentity.Name] = true
-			names = append(names, ctr.ProjectIdentity.Name)
+		if ctr.ProjectName != "" && !seen[ctr.ProjectName] {
+			seen[ctr.ProjectName] = true
+			names = append(names, ctr.ProjectName)
 		}
 	}
 	sort.Strings(names)
 	return names
 }
 
-// GetProjectIdentities returns all unique project identities from containers
-func (c *DockerCommand) GetProjectIdentities(containers []*Container) []ComposeProjectIdentity {
-	seen := make(map[string]ComposeProjectIdentity)
-	var identities []ComposeProjectIdentity
-
-	for _, ctr := range containers {
-		if ctr.ProjectIdentity.IsEmpty() {
-			continue
-		}
-		key := ctr.ProjectIdentity.Key()
-		if _, exists := seen[key]; !exists {
-			seen[key] = ctr.ProjectIdentity
-			identities = append(identities, ctr.ProjectIdentity)
-		}
-	}
-
-	sort.Slice(identities, func(i, j int) bool {
-		return identities[i].Name < identities[j].Name
-	})
-
-	return identities
-}
-
 func (c *DockerCommand) assignContainersToServices(containers []*Container, services []*Service) {
 L:
 	for _, service := range services {
 		for _, ctr := range containers {
-			if !ctr.OneOff && ctr.ServiceName == service.Name &&
-				ctr.ProjectIdentity.Matches(service.ProjectIdentity) {
+			if !ctr.OneOff && ctr.ServiceName == service.Name && ctr.ProjectName == service.ProjectName {
 				service.Container = ctr
 				continue L
 			}
@@ -461,14 +520,7 @@ func (c *DockerCommand) GetContainers(existingContainers []*Container) ([]*Conta
 			}
 		}
 		newContainer.ServiceName = ctr.Labels["com.docker.compose.service"]
-		// Container labels only give us the project name, not the compose files.
-		// Create identity with empty ComposeFiles - this is intentional, as
-		// the Matches() method will handle comparison with services that
-		// do have ComposeFiles.
-		newContainer.ProjectIdentity, _ = NewComposeProjectIdentity(
-			ctr.Labels["com.docker.compose.project"],
-			nil, // containers don't have compose file info from labels
-		)
+		newContainer.ProjectName = ctr.Labels["com.docker.compose.project"]
 		newContainer.ContainerNumber = ctr.Labels["com.docker.compose.container"]
 		newContainer.OneOff = ctr.Labels["com.docker.compose.oneoff"] == "True"
 
@@ -480,15 +532,14 @@ func (c *DockerCommand) GetContainers(existingContainers []*Container) ([]*Conta
 	return ownContainers, nil
 }
 
-// GetServices gets services from the local compose project.
-// Requires LocalProjectName to be set before calling.
+// GetServices gets services
 func (c *DockerCommand) GetServices() ([]*Service, error) {
 	if !c.InDockerComposeProject {
 		return nil, nil
 	}
 
 	composeCommand := c.Config.UserConfig.CommandTemplates.DockerCompose
-	output, err := c.OSCommand.RunCommandWithOutput(fmt.Sprintf("%s config --services", composeCommand))
+	output, err := c.RunCommandWithOutput(fmt.Sprintf("%s config --services", composeCommand))
 	if err != nil {
 		return nil, err
 	}
@@ -497,44 +548,16 @@ func (c *DockerCommand) GetServices() ([]*Service, error) {
 	// service1
 	// service2
 
-	identity, _ := NewComposeProjectIdentity(c.LocalProjectName, c.Config.ComposeFiles)
-
 	lines := utils.SplitLines(output)
 	services := make([]*Service, len(lines))
 	for i, str := range lines {
 		services[i] = &Service{
-			Name:            str,
-			ID:              identity.MakeServiceID(str),
-			ProjectIdentity: identity,
-			OSCommand:       c.OSCommand,
-			Log:             c.Log,
-			DockerCommand:   c,
-		}
-	}
-
-	return services, nil
-}
-
-// GetServicesWithProject gets services for a specific project identified by name.
-// Used when -p is passed outside a compose directory.
-func (c *DockerCommand) GetServicesWithProject(projectName string) ([]*Service, error) {
-	identity, _ := NewComposeProjectIdentity(projectName, c.Config.ComposeFiles)
-	composeCommand := c.Config.UserConfig.CommandTemplates.DockerCompose + identity.ComposeArgs()
-	output, err := c.OSCommand.RunCommandWithOutput(fmt.Sprintf("%s config --services", composeCommand))
-	if err != nil {
-		return nil, err
-	}
-
-	lines := utils.SplitLines(output)
-	services := make([]*Service, len(lines))
-	for i, str := range lines {
-		services[i] = &Service{
-			Name:            str,
-			ID:              identity.MakeServiceID(str),
-			ProjectIdentity: identity,
-			OSCommand:       c.OSCommand,
-			Log:             c.Log,
-			DockerCommand:   c,
+			Name:          str,
+			ID:            c.LocalProjectName + "-" + str,
+			ProjectName:   c.LocalProjectName,
+			OSCommand:     c.OSCommand,
+			Log:           c.Log,
+			DockerCommand: c,
 		}
 	}
 
@@ -572,7 +595,7 @@ func (c *DockerCommand) SetContainerDetails(containers []*Container) {
 
 // ViewAllLogs attaches to a subprocess viewing all the logs from docker-compose
 func (c *DockerCommand) ViewAllLogs(project *Project) (*exec.Cmd, error) {
-	cmd := c.OSCommand.ExecutableFromString(
+	cmd := c.executableFromString(
 		utils.ApplyTemplate(
 			c.OSCommand.Config.UserConfig.CommandTemplates.ViewAllLogs,
 			c.NewCommandObject(CommandObject{Project: project}),
@@ -591,7 +614,7 @@ func (c *DockerCommand) DockerComposeConfig() string {
 
 // DockerComposeConfigForProject returns the result of 'docker-compose config' for a specific project
 func (c *DockerCommand) DockerComposeConfigForProject(project *Project) string {
-	output, err := c.OSCommand.RunCommandWithOutput(
+	output, err := c.runCommandWithOutput(
 		utils.ApplyTemplate(
 			c.OSCommand.Config.UserConfig.CommandTemplates.DockerComposeConfig,
 			c.NewCommandObject(CommandObject{Project: project}),

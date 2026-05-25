@@ -11,18 +11,13 @@ import (
 
 // Service : A docker Service
 type Service struct {
-	Name            string
-	ID              string
-	ProjectIdentity ComposeProjectIdentity
-	OSCommand       *OSCommand
-	Log             *logrus.Entry
-	Container       *Container
-	DockerCommand   LimitedDockerCommand
-}
-
-// IsLocalProject returns true if this service belongs to the local project.
-func (s *Service) IsLocalProject(dockerCmd *DockerCommand) bool {
-	return dockerCmd.IsLocalProject(s.ProjectIdentity)
+	Name          string
+	ID            string
+	ProjectName   string
+	OSCommand     *OSCommand
+	Log           *logrus.Entry
+	Container     *Container
+	DockerCommand LimitedDockerCommand
 }
 
 // Remove removes the service's containers
@@ -55,7 +50,7 @@ func (s *Service) runCommand(templateCmdStr string) error {
 		templateCmdStr,
 		s.DockerCommand.NewCommandObject(CommandObject{Service: s}),
 	)
-	return s.OSCommand.RunCommand(command)
+	return s.DockerCommand.runCommand(command)
 }
 
 // Attach attaches to the service
@@ -71,7 +66,7 @@ func (s *Service) ViewLogs() (*exec.Cmd, error) {
 		s.DockerCommand.NewCommandObject(CommandObject{Service: s}),
 	)
 
-	cmd := s.OSCommand.ExecutableFromString(command)
+	cmd := s.DockerCommand.executableFromString(command)
 	s.OSCommand.PrepareForChildren(cmd)
 
 	return cmd, nil
@@ -85,5 +80,5 @@ func (s *Service) RenderTop(ctx context.Context) (string, error) {
 		s.DockerCommand.NewCommandObject(CommandObject{Service: s}),
 	)
 
-	return s.OSCommand.RunCommandWithOutputContext(ctx, command)
+	return s.DockerCommand.runCommandWithOutputContext(ctx, command)
 }

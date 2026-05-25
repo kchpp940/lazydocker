@@ -25,7 +25,7 @@ type Container struct {
 
 	// OneOff tells us if the container is just a job container or is actually bound to the service
 	OneOff          bool
-	ProjectIdentity ComposeProjectIdentity
+	ProjectName     string
 	ID              string
 	Container       container.Summary
 	Client          *client.Client
@@ -38,11 +38,6 @@ type Container struct {
 	Tr              *i18n.TranslationSet
 
 	StatsMutex deadlock.Mutex
-}
-
-// IsLocalProject returns true if this container belongs to the local project.
-func (c *Container) IsLocalProject(dockerCmd *DockerCommand) bool {
-	return dockerCmd.IsLocalProject(c.ProjectIdentity)
 }
 
 // Remove removes the container
@@ -109,7 +104,7 @@ func (c *Container) Attach() (*exec.Cmd, error) {
 
 	c.Log.Warn(fmt.Sprintf("attaching to container %s", c.Name))
 	// TODO: use SDK
-	cmd := c.OSCommand.NewCmd("docker", "attach", "--sig-proxy=false", c.ID)
+	cmd := c.DockerCommand.executableFromString(fmt.Sprintf("docker attach --sig-proxy=false %s", c.ID))
 	return cmd, nil
 }
 

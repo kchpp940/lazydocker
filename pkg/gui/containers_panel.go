@@ -27,8 +27,7 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 		}
 
 		return !lo.SomeBy(gui.Panels.Services.List.GetAllItems(), func(service *commands.Service) bool {
-			return service.Name == container.ServiceName &&
-				service.ProjectIdentity.Matches(container.ProjectIdentity)
+			return service.Name == container.ServiceName && service.ProjectName == container.ProjectName
 		})
 	}
 
@@ -106,15 +105,11 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 
 				// Filter by selected project. Containers with no project (truly
 				// standalone, not from any compose project) are always shown.
-				selectedIdentity := gui.getSelectedProjectIdentity()
-				if selectedIdentity.IsEmpty() {
-					selectedIdentity, _ = commands.NewComposeProjectIdentity(
-						gui.DockerCommand.LocalProjectName,
-						gui.DockerCommand.Config.ComposeFiles,
-					)
+				selectedProject := gui.getSelectedProjectName()
+				if selectedProject == "" {
+					selectedProject = gui.DockerCommand.LocalProjectName
 				}
-				if !selectedIdentity.IsEmpty() && !container.ProjectIdentity.IsEmpty() &&
-					!container.ProjectIdentity.Matches(selectedIdentity) {
+				if selectedProject != "" && container.ProjectName != "" && container.ProjectName != selectedProject {
 					return false
 				}
 			}
@@ -475,7 +470,7 @@ func (gui *Gui) containerExecShell(container *commands.Container) error {
 	// TODO: use SDK
 	resolvedCommand := utils.ApplyTemplate("docker exec -it {{ .Container.ID }} /bin/sh -c 'eval $(grep ^$(id -un): /etc/passwd | cut -d : -f 7-)'", commandObject)
 	// attach and return the subprocess error
-	cmd := gui.OSCommand.ExecutableFromString(resolvedCommand)
+	cmd := gui.DockerCommand.executableFromString(resolvedCommand)
 	return gui.runSubprocess(cmd)
 }
 

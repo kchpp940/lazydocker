@@ -15,6 +15,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/OpenPeeDeeP/xdg"
@@ -488,10 +489,6 @@ type AppConfig struct {
 	ConfigDir   string
 	ProjectDir  string
 	ProjectName string
-	// ComposeFiles contains the compose files specified via -f flags.
-	// Stored separately from the command template so we can properly
-	// associate services/containers with their project identity.
-	ComposeFiles []string
 }
 
 // NewAppConfig makes a new app config
@@ -506,18 +503,22 @@ func NewAppConfig(name, version, commit, date string, buildSource string, debugg
 		return nil, err
 	}
 
+	// Pass compose files as individual -f flags to docker compose
+	if len(composeFiles) > 0 {
+		userConfig.CommandTemplates.DockerCompose += " -f " + strings.Join(composeFiles, " -f ")
+	}
+
 	appConfig := &AppConfig{
-		Name:         name,
-		Version:      version,
-		Commit:       commit,
-		BuildDate:    date,
-		Debug:        debuggingFlag || os.Getenv("DEBUG") == "TRUE",
-		BuildSource:  buildSource,
-		UserConfig:   userConfig,
-		ConfigDir:    configDir,
-		ProjectDir:   projectDir,
-		ProjectName:  projectName,
-		ComposeFiles: composeFiles,
+		Name:        name,
+		Version:     version,
+		Commit:      commit,
+		BuildDate:   date,
+		Debug:       debuggingFlag || os.Getenv("DEBUG") == "TRUE",
+		BuildSource: buildSource,
+		UserConfig:  userConfig,
+		ConfigDir:   configDir,
+		ProjectDir:  projectDir,
+		ProjectName: projectName,
 	}
 
 	return appConfig, nil

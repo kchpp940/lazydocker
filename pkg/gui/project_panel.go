@@ -38,7 +38,7 @@ func (gui *Gui) getProjectPanel() *panels.SideListPanel[*commands.Project] {
 				}
 			},
 			GetItemContextCacheKey: func(project *commands.Project) string {
-				return "projects-" + project.Key()
+				return "projects-" + project.Name
 			},
 		},
 
@@ -50,7 +50,7 @@ func (gui *Gui) getProjectPanel() *panels.SideListPanel[*commands.Project] {
 		Gui:            gui.intoInterface(),
 
 		Sort: func(a *commands.Project, b *commands.Project) bool {
-			return a.Name() < b.Name()
+			return a.Name < b.Name
 		},
 		GetTableCells: presentation.GetProjectDisplayStrings,
 		OnSelect: func(project *commands.Project) error {
@@ -69,26 +69,20 @@ func (gui *Gui) refreshProject() error {
 
 	// Preserve the current selection across refreshes. On the first refresh,
 	// select the project specified via -p flag, or fall back to the local project.
-	selectedIdentity := gui.getSelectedProjectIdentity()
-	if selectedIdentity.IsEmpty() {
+	selectedName := gui.getSelectedProjectName()
+	if selectedName == "" {
 		if gui.Config.ProjectName != "" {
-			selectedIdentity, _ = commands.NewComposeProjectIdentity(
-				gui.Config.ProjectName,
-				gui.Config.ComposeFiles,
-			)
+			selectedName = gui.Config.ProjectName
 		} else {
-			selectedIdentity, _ = commands.NewComposeProjectIdentity(
-				gui.DockerCommand.LocalProjectName,
-				gui.Config.ComposeFiles,
-			)
+			selectedName = gui.DockerCommand.LocalProjectName
 		}
 	}
 
 	gui.Panels.Projects.SetItems(projects)
 
-	if selectedIdentity.Name != "" {
+	if selectedName != "" {
 		for i, p := range gui.Panels.Projects.List.GetItems() {
-			if p.Identity.Matches(selectedIdentity) {
+			if p.Name == selectedName {
 				gui.Panels.Projects.SetSelectedLineIdx(i)
 				gui.Panels.Projects.Refocus()
 				break
@@ -105,32 +99,29 @@ func (gui *Gui) refreshProject() error {
 // they explicitly scoped to.
 func (gui *Gui) getDiscoveredProjects() []*commands.Project {
 	containers := gui.Panels.Containers.List.GetAllItems()
-	projectIdentities := gui.DockerCommand.GetProjectIdentities(containers)
+	projectNames := gui.DockerCommand.GetProjectNames(containers)
 
 	// If we're scoped to a project but it has no running containers, still
 	// include it. We don't fall back to the directory name here to avoid
 	// briefly flashing the wrong project name on startup.
-	localIdentity, _ := commands.NewComposeProjectIdentity(
-		gui.DockerCommand.LocalProjectName,
-		gui.DockerCommand.Config.ComposeFiles,
-	)
+	localName := gui.DockerCommand.LocalProjectName
 
-	if gui.DockerCommand.IsProjectScoped() && localIdentity.Name != "" {
+	if gui.DockerCommand.IsProjectScoped() && localName != "" {
 		found := false
-		for _, ident := range projectIdentities {
-			if ident.Matches(localIdentity) {
+		for _, name := range projectNames {
+			if name == localName {
 				found = true
 				break
 			}
 		}
 		if !found {
-			projectIdentities = append([]commands.ComposeProjectIdentity{localIdentity}, projectIdentities...)
+			projectNames = append([]string{localName}, projectNames...)
 		}
 	}
 
-	projects := make([]*commands.Project, len(projectIdentities))
-	for i, ident := range projectIdentities {
-		projects[i] = &commands.Project{Identity: ident}
+	projects := make([]*commands.Project, len(projectNames))
+	for i, name := range projectNames {
+		projects[i] = &commands.Project{Name: name}
 	}
 
 	return projects
@@ -143,16 +134,7 @@ func (gui *Gui) getSelectedProjectName() string {
 	if err != nil {
 		return ""
 	}
-	return project.Name()
-}
-
-// getSelectedProjectIdentity returns the identity of the currently selected project.
-func (gui *Gui) getSelectedProjectIdentity() commands.ComposeProjectIdentity {
-	project, err := gui.Panels.Projects.GetSelectedItem()
-	if err != nil {
-		return commands.ComposeProjectIdentity{}
-	}
-	return project.Identity
+	return project.Name
 }
 
 func (gui *Gui) renderCredits(_project *commands.Project) tasks.TaskFunc {
@@ -183,7 +165,7 @@ func (gui *Gui) renderAllLogs(project *commands.Project) tasks.TaskFunc {
 		Func: func(ctx context.Context) {
 			gui.clearMainView()
 
-			cmd := gui.OSCommand.RunCustomCommand(
+			cmd := gui.DockerCommand.runCustomCommand(
 				utils.ApplyTemplate(
 					gui.Config.UserConfig.CommandTemplates.AllLogs,
 					gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project}),
@@ -214,7 +196,7 @@ func (gui *Gui) renderDockerComposeConfig(project *commands.Project) tasks.TaskF
 			return "Compose config is only available when launched from a docker-compose project directory"
 		})
 	}
-	if project != nil && !project.IsLocal(gui.DockerCommand) {
+	if project != nil && project.Name != gui.DockerCommand.LocalProjectName {
 		return gui.NewSimpleRenderStringTask(func() string {
 			return "Compose config is not available for non-local projects"
 		})

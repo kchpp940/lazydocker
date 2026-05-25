@@ -75,19 +75,16 @@ func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
 			return a.Name < b.Name
 		},
 		Filter: func(service *commands.Service) bool {
-			selectedIdentity := gui.getSelectedProjectIdentity()
-			if selectedIdentity.IsEmpty() {
+			selectedProject := gui.getSelectedProjectName()
+			if selectedProject == "" {
 				// Before any project is selected (e.g. startup), default to
 				// the local project so we don't briefly flash all services.
-				selectedIdentity, _ = commands.NewComposeProjectIdentity(
-					gui.DockerCommand.LocalProjectName,
-					gui.DockerCommand.Config.ComposeFiles,
-				)
+				selectedProject = gui.DockerCommand.LocalProjectName
 			}
-			if selectedIdentity.IsEmpty() {
+			if selectedProject == "" {
 				return true
 			}
-			return service.ProjectIdentity.Matches(selectedIdentity)
+			return service.ProjectName == selectedProject
 		},
 		GetTableCells: func(service *commands.Service) []string {
 			return presentation.GetServiceDisplayStrings(&gui.Config.UserConfig.Gui, service)
@@ -161,7 +158,7 @@ func (r *commandOption) getDisplayStrings() []string {
 // local compose project (the one whose compose file is in the current directory).
 // Compose commands like up/stop/restart only work for local project services.
 func (gui *Gui) isServiceFromLocalProject(service *commands.Service) bool {
-	return service.IsLocalProject(gui.DockerCommand)
+	return service.ProjectName == gui.DockerCommand.LocalProjectName
 }
 
 func (gui *Gui) handleServiceRemoveMenu(g *gocui.Gui, v *gocui.View) error {
@@ -192,7 +189,7 @@ func (gui *Gui) handleServiceRemoveMenu(g *gocui.Gui, v *gocui.View) error {
 			LabelColumns: option.getDisplayStrings(),
 			OnPress: func() error {
 				return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
-					if err := gui.OSCommand.RunCommand(option.command); err != nil {
+					if err := gui.DockerCommand.runCommand(option.command); err != nil {
 						return gui.createErrorPanel(err.Error())
 					}
 
@@ -338,7 +335,7 @@ func (gui *Gui) handleServiceRenderLogsToMain(g *gocui.Gui, v *gocui.View) error
 
 func (gui *Gui) handleProjectUp(g *gocui.Gui, v *gocui.View) error {
 	project, _ := gui.Panels.Projects.GetSelectedItem()
-	if project != nil && !project.IsLocal(gui.DockerCommand) {
+	if project != nil && project.Name != gui.DockerCommand.LocalProjectName {
 		return gui.createErrorPanel(gui.Tr.CannotManageNonLocalService)
 	}
 	return gui.createConfirmationPanel(gui.Tr.Confirm, gui.Tr.ConfirmUpProject, func(g *gocui.Gui, v *gocui.View) error {
@@ -348,7 +345,7 @@ func (gui *Gui) handleProjectUp(g *gocui.Gui, v *gocui.View) error {
 		)
 
 		return gui.WithWaitingStatus(gui.Tr.UppingProjectStatus, func() error {
-			if err := gui.OSCommand.RunCommand(cmdStr); err != nil {
+			if err := gui.DockerCommand.runCommand(cmdStr); err != nil {
 				return gui.createErrorPanel(err.Error())
 			}
 			return nil
@@ -358,7 +355,7 @@ func (gui *Gui) handleProjectUp(g *gocui.Gui, v *gocui.View) error {
 
 func (gui *Gui) handleProjectDown(g *gocui.Gui, v *gocui.View) error {
 	project, _ := gui.Panels.Projects.GetSelectedItem()
-	if project != nil && !project.IsLocal(gui.DockerCommand) {
+	if project != nil && project.Name != gui.DockerCommand.LocalProjectName {
 		return gui.createErrorPanel(gui.Tr.CannotManageNonLocalService)
 	}
 	downCommand := utils.ApplyTemplate(
@@ -377,7 +374,7 @@ func (gui *Gui) handleProjectDown(g *gocui.Gui, v *gocui.View) error {
 			command:     downCommand,
 			onPress: func() error {
 				return gui.WithWaitingStatus(gui.Tr.DowningStatus, func() error {
-					if err := gui.OSCommand.RunCommand(downCommand); err != nil {
+					if err := gui.DockerCommand.runCommand(downCommand); err != nil {
 						return gui.createErrorPanel(err.Error())
 					}
 					return nil
@@ -389,7 +386,7 @@ func (gui *Gui) handleProjectDown(g *gocui.Gui, v *gocui.View) error {
 			command:     downWithVolumesCommand,
 			onPress: func() error {
 				return gui.WithWaitingStatus(gui.Tr.DowningStatus, func() error {
-					if err := gui.OSCommand.RunCommand(downWithVolumesCommand); err != nil {
+					if err := gui.DockerCommand.runCommand(downWithVolumesCommand); err != nil {
 						return gui.createErrorPanel(err.Error())
 					}
 					return nil
@@ -455,7 +452,7 @@ func (gui *Gui) handleServiceRestartMenu(g *gocui.Gui, v *gocui.View) error {
 			),
 			onPress: func() error {
 				return gui.WithWaitingStatus(gui.Tr.RestartingStatus, func() error {
-					if err := gui.OSCommand.RunCommand(recreateCommand); err != nil {
+					if err := gui.DockerCommand.runCommand(recreateCommand); err != nil {
 						return gui.createErrorPanel(err.Error())
 					}
 					return nil
@@ -469,7 +466,7 @@ func (gui *Gui) handleServiceRestartMenu(g *gocui.Gui, v *gocui.View) error {
 				gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
 			),
 			onPress: func() error {
-				return gui.runSubprocess(gui.OSCommand.RunCustomCommand(rebuildCommand))
+				return gui.runSubprocess(gui.DockerCommand.runCustomCommand(rebuildCommand))
 			},
 		},
 	}
