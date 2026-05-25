@@ -11,13 +11,18 @@ import (
 
 // Service : A docker Service
 type Service struct {
-	Name          string
-	ID            string
-	ProjectName   string
-	OSCommand     *OSCommand
-	Log           *logrus.Entry
-	Container     *Container
-	DockerCommand LimitedDockerCommand
+	Name            string
+	ID              string
+	ProjectIdentity ComposeProjectIdentity
+	OSCommand       *OSCommand
+	Log             *logrus.Entry
+	Container       *Container
+	DockerCommand   LimitedDockerCommand
+}
+
+// IsLocalProject returns true if this service belongs to the local project.
+func (s *Service) IsLocalProject(dockerCmd *DockerCommand) bool {
+	return dockerCmd.IsLocalProject(s.ProjectIdentity)
 }
 
 // Remove removes the service's containers

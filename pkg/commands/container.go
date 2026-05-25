@@ -25,7 +25,7 @@ type Container struct {
 
 	// OneOff tells us if the container is just a job container or is actually bound to the service
 	OneOff          bool
-	ProjectName     string
+	ProjectIdentity ComposeProjectIdentity
 	ID              string
 	Container       container.Summary
 	Client          *client.Client
@@ -38,6 +38,11 @@ type Container struct {
 	Tr              *i18n.TranslationSet
 
 	StatsMutex deadlock.Mutex
+}
+
+// IsLocalProject returns true if this container belongs to the local project.
+func (c *Container) IsLocalProject(dockerCmd *DockerCommand) bool {
+	return dockerCmd.IsLocalProject(c.ProjectIdentity)
 }
 
 // Remove removes the container

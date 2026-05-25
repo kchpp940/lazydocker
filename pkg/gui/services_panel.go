@@ -75,16 +75,19 @@ func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
 			return a.Name < b.Name
 		},
 		Filter: func(service *commands.Service) bool {
-			selectedProject := gui.getSelectedProjectName()
-			if selectedProject == "" {
+			selectedIdentity := gui.getSelectedProjectIdentity()
+			if selectedIdentity.IsEmpty() {
 				// Before any project is selected (e.g. startup), default to
 				// the local project so we don't briefly flash all services.
-				selectedProject = gui.DockerCommand.LocalProjectName
+				selectedIdentity, _ = commands.NewComposeProjectIdentity(
+					gui.DockerCommand.LocalProjectName,
+					gui.DockerCommand.Config.ComposeFiles,
+				)
 			}
-			if selectedProject == "" {
+			if selectedIdentity.IsEmpty() {
 				return true
 			}
-			return service.ProjectName == selectedProject
+			return service.ProjectIdentity.Matches(selectedIdentity)
 		},
 		GetTableCells: func(service *commands.Service) []string {
 			return presentation.GetServiceDisplayStrings(&gui.Config.UserConfig.Gui, service)
@@ -158,7 +161,7 @@ func (r *commandOption) getDisplayStrings() []string {
 // local compose project (the one whose compose file is in the current directory).
 // Compose commands like up/stop/restart only work for local project services.
 func (gui *Gui) isServiceFromLocalProject(service *commands.Service) bool {
-	return service.ProjectName == gui.DockerCommand.LocalProjectName
+	return service.IsLocalProject(gui.DockerCommand)
 }
 
 func (gui *Gui) handleServiceRemoveMenu(g *gocui.Gui, v *gocui.View) error {
@@ -335,7 +338,7 @@ func (gui *Gui) handleServiceRenderLogsToMain(g *gocui.Gui, v *gocui.View) error
 
 func (gui *Gui) handleProjectUp(g *gocui.Gui, v *gocui.View) error {
 	project, _ := gui.Panels.Projects.GetSelectedItem()
-	if project != nil && project.Name != gui.DockerCommand.LocalProjectName {
+	if project != nil && !project.IsLocal(gui.DockerCommand) {
 		return gui.createErrorPanel(gui.Tr.CannotManageNonLocalService)
 	}
 	return gui.createConfirmationPanel(gui.Tr.Confirm, gui.Tr.ConfirmUpProject, func(g *gocui.Gui, v *gocui.View) error {
@@ -355,7 +358,7 @@ func (gui *Gui) handleProjectUp(g *gocui.Gui, v *gocui.View) error {
 
 func (gui *Gui) handleProjectDown(g *gocui.Gui, v *gocui.View) error {
 	project, _ := gui.Panels.Projects.GetSelectedItem()
-	if project != nil && project.Name != gui.DockerCommand.LocalProjectName {
+	if project != nil && !project.IsLocal(gui.DockerCommand) {
 		return gui.createErrorPanel(gui.Tr.CannotManageNonLocalService)
 	}
 	downCommand := utils.ApplyTemplate(

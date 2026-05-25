@@ -33,6 +33,12 @@ const (
 	dockerHostEnvKey = "DOCKER_HOST"
 )
 
+// IsLocalProject returns true if the given identity matches the local project.
+func (c *DockerCommand) IsLocalProject(identity ComposeProjectIdentity) bool {
+	local, _ := NewComposeProjectIdentity(c.LocalProjectName, c.Config.ComposeFiles)
+	return identity.Matches(local)
+}
+
 // DockerCommand is our main docker interface
 type DockerCommand struct {
 	Log                    *logrus.Entry
@@ -73,12 +79,21 @@ func (c *DockerCommand) NewCommandObject(obj CommandObject) CommandObject {
 	defaultObj := CommandObject{DockerCompose: c.Config.UserConfig.CommandTemplates.DockerCompose}
 	_ = mergo.Merge(&defaultObj, obj)
 
-	// When operating on a specific project, include -p flag so that
-	// docker compose targets the correct project.
-	if obj.Service != nil && obj.Service.ProjectName != "" {
-		defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Service.ProjectName)
-	} else if obj.Project != nil && obj.Project.Name != "" {
-		defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Project.Name)
+	// When operating on a specific project, include -p and -f flags so that
+	// docker compose targets the correct project with the correct compose files.
+	// Priority: Service > Project > local project (from -p/-f flags)
+	var identity ComposeProjectIdentity
+	if obj.Service != nil && !obj.Service.ProjectIdentity.IsEmpty() {
+		identity = obj.Service.ProjectIdentity
+	} else if obj.Project != nil && !obj.Project.Identity.IsEmpty() {
+		identity = obj.Project.Identity
+	} else {
+		// Use local project identity as fallback
+		identity, _ = NewComposeProjectIdentity(c.LocalProjectName, c.Config.ComposeFiles)
+	}
+
+	if !identity.IsEmpty() {
+		defaultObj.DockerCompose += identity.ComposeArgs()
 	}
 
 	return defaultObj
@@ -143,6 +158,14 @@ func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.Translat
 
 	dockerCommand.setDockerComposeCommand(config)
 
+	// When the user passes -p, treat it as the local project so the
+	// project/services panels still appear and filtering is applied.
+	// Set this before CheckDockerComposeConfig so the check uses the
+	// correct project identity.
+	if config.ProjectName != "" {
+		dockerCommand.LocalProjectName = config.ProjectName
+	}
+
 	err = osCommand.RunCommand(
 		utils.ApplyTemplate(
 			config.UserConfig.CommandTemplates.CheckDockerComposeConfig,
@@ -152,14 +175,6 @@ func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.Translat
 	if err != nil {
 		dockerCommand.InDockerComposeProject = false
 		log.Warn(err.Error())
-	}
-
-	// When the user passes -p outside of a compose directory, treat it as the
-	// local project so the project/services panels still appear and filtering
-	// is applied. Inside a compose dir, LocalProjectName is derived from
-	// container labels later in RefreshContainersAndServices.
-	if !dockerCommand.InDockerComposeProject && config.ProjectName != "" {
-		dockerCommand.LocalProjectName = config.ProjectName
 	}
 
 	return dockerCommand, nil
@@ -232,39 +247,40 @@ func (c *DockerCommand) RefreshContainersAndServices(currentContainers []*Contai
 		return nil, nil, err
 	}
 
+	// Determine the local project name as early as possible so that
+	// GetServices() and mergeServices() can rely on it. If -p was passed,
+	// LocalProjectName is already set in NewDockerCommand. Otherwise,
+	// derive it from container labels (handles `name:` directives in compose
+	// files) or fall back to the directory name.
+	if c.LocalProjectName == "" && c.InDockerComposeProject {
+		for _, ctr := range containers {
+			if ctr.ProjectIdentity.Name == "" || ctr.ServiceName == "" {
+				continue
+			}
+			c.LocalProjectName = ctr.ProjectIdentity.Name
+			break
+		}
+		if c.LocalProjectName == "" && c.Config.ProjectDir != "" {
+			c.LocalProjectName = filepath.Base(c.Config.ProjectDir)
+		}
+	}
+
 	// Derive services from container labels (covers all projects)
 	services := c.GetServicesFromContainers(containers)
 
+	// Get compose services. When project-scoped via -p outside a compose
+	// directory, we try to query services using the -p flag. When inside
+	// a compose directory, use the regular docker compose config command.
 	var composeServices []*Service
 	if c.InDockerComposeProject {
 		composeServices, err = c.GetServices()
 		if err != nil {
 			c.Log.Warn("Failed to get compose services: " + err.Error())
 		}
-	}
-
-	// Determine the local project name before merging services, since
-	// mergeServices needs it. We match compose service names against container
-	// labels to handle cases where the project name differs from the directory
-	// name (e.g. a `name:` directive in the compose file).
-	if c.LocalProjectName == "" && c.InDockerComposeProject && composeServices != nil {
-		for _, ctr := range containers {
-			if ctr.ProjectName == "" || ctr.ServiceName == "" {
-				continue
-			}
-			for _, svc := range composeServices {
-				if ctr.ServiceName == svc.Name {
-					c.LocalProjectName = ctr.ProjectName
-					break
-				}
-			}
-			if c.LocalProjectName != "" {
-				break
-			}
-		}
-		// Fall back to directory name
-		if c.LocalProjectName == "" && c.Config.ProjectDir != "" {
-			c.LocalProjectName = filepath.Base(c.Config.ProjectDir)
+	} else if c.Config.ProjectName != "" {
+		composeServices, err = c.GetServicesWithProject(c.Config.ProjectName)
+		if err != nil {
+			c.Log.Warn("Failed to get compose services for project " + c.Config.ProjectName + ": " + err.Error())
 		}
 	}
 
@@ -281,51 +297,55 @@ func (c *DockerCommand) RefreshContainersAndServices(currentContainers []*Contai
 
 // GetServicesFromContainers derives services from container labels for all projects
 func (c *DockerCommand) GetServicesFromContainers(containers []*Container) []*Service {
-	// Use project+service as key to avoid duplicates
-	type serviceKey struct {
-		project string
-		service string
-	}
-	seen := make(map[serviceKey]bool)
+	// Use project identity key to avoid duplicates
+	seen := make(map[string]bool)
 	services := make([]*Service, 0, len(containers))
 
 	for _, ctr := range containers {
-		if ctr.ServiceName == "" || ctr.OneOff {
+		if ctr.ServiceName == "" || ctr.OneOff || ctr.ProjectIdentity.IsEmpty() {
 			continue
 		}
-		key := serviceKey{project: ctr.ProjectName, service: ctr.ServiceName}
+		identity := ctr.ProjectIdentity
+		// Ensure compose files are included if we have them
+		if len(identity.ComposeFiles) == 0 && len(c.Config.ComposeFiles) > 0 {
+			identity.ComposeFiles = c.Config.ComposeFiles
+		}
+		key := identity.MakeServiceID(ctr.ServiceName)
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
 		services = append(services, &Service{
-			Name:          ctr.ServiceName,
-			ID:            ctr.ProjectName + "-" + ctr.ServiceName,
-			ProjectName:   ctr.ProjectName,
-			OSCommand:     c.OSCommand,
-			Log:           c.Log,
-			DockerCommand: c,
+			Name:            ctr.ServiceName,
+			ID:              key,
+			ProjectIdentity: identity,
+			OSCommand:       c.OSCommand,
+			Log:             c.Log,
+			DockerCommand:   c,
 		})
 	}
 
 	return services
 }
 
-// mergeServices merges compose services (which may lack ProjectName) with
+// mergeServices merges compose services (which may lack ProjectIdentity) with
 // container-derived services. Compose services take priority because they
 // include services without running containers.
 func (c *DockerCommand) mergeServices(containerServices []*Service, composeServices []*Service) []*Service {
-	// Set project name on compose services
+	localIdentity, _ := NewComposeProjectIdentity(c.LocalProjectName, c.Config.ComposeFiles)
+
+	// Set project identity on compose services
 	for _, svc := range composeServices {
-		if svc.ProjectName == "" {
-			svc.ProjectName = c.LocalProjectName
+		if svc.ProjectIdentity.IsEmpty() {
+			svc.ProjectIdentity = localIdentity
 		}
+		svc.ID = svc.ProjectIdentity.MakeServiceID(svc.Name)
 	}
 
-	// Build a set of compose service names for the local project
-	composeServiceNames := make(map[string]bool)
+	// Build a set of compose service identity keys for dedup
+	composeServiceKeys := make(map[string]bool)
 	for _, svc := range composeServices {
-		composeServiceNames[svc.Name] = true
+		composeServiceKeys[svc.ProjectIdentity.MakeServiceID(svc.Name)] = true
 	}
 
 	// Start with compose services, then add container-derived services
@@ -334,7 +354,7 @@ func (c *DockerCommand) mergeServices(containerServices []*Service, composeServi
 	result = append(result, composeServices...)
 
 	for _, svc := range containerServices {
-		if svc.ProjectName == c.LocalProjectName && composeServiceNames[svc.Name] {
+		if composeServiceKeys[svc.ProjectIdentity.MakeServiceID(svc.Name)] {
 			continue // already covered by compose service
 		}
 		result = append(result, svc)
@@ -348,20 +368,44 @@ func (c *DockerCommand) GetProjectNames(containers []*Container) []string {
 	seen := make(map[string]bool)
 	var names []string
 	for _, ctr := range containers {
-		if ctr.ProjectName != "" && !seen[ctr.ProjectName] {
-			seen[ctr.ProjectName] = true
-			names = append(names, ctr.ProjectName)
+		if ctr.ProjectIdentity.Name != "" && !seen[ctr.ProjectIdentity.Name] {
+			seen[ctr.ProjectIdentity.Name] = true
+			names = append(names, ctr.ProjectIdentity.Name)
 		}
 	}
 	sort.Strings(names)
 	return names
 }
 
+// GetProjectIdentities returns all unique project identities from containers
+func (c *DockerCommand) GetProjectIdentities(containers []*Container) []ComposeProjectIdentity {
+	seen := make(map[string]ComposeProjectIdentity)
+	var identities []ComposeProjectIdentity
+
+	for _, ctr := range containers {
+		if ctr.ProjectIdentity.IsEmpty() {
+			continue
+		}
+		key := ctr.ProjectIdentity.Key()
+		if _, exists := seen[key]; !exists {
+			seen[key] = ctr.ProjectIdentity
+			identities = append(identities, ctr.ProjectIdentity)
+		}
+	}
+
+	sort.Slice(identities, func(i, j int) bool {
+		return identities[i].Name < identities[j].Name
+	})
+
+	return identities
+}
+
 func (c *DockerCommand) assignContainersToServices(containers []*Container, services []*Service) {
 L:
 	for _, service := range services {
 		for _, ctr := range containers {
-			if !ctr.OneOff && ctr.ServiceName == service.Name && ctr.ProjectName == service.ProjectName {
+			if !ctr.OneOff && ctr.ServiceName == service.Name &&
+				ctr.ProjectIdentity.Matches(service.ProjectIdentity) {
 				service.Container = ctr
 				continue L
 			}
@@ -417,7 +461,14 @@ func (c *DockerCommand) GetContainers(existingContainers []*Container) ([]*Conta
 			}
 		}
 		newContainer.ServiceName = ctr.Labels["com.docker.compose.service"]
-		newContainer.ProjectName = ctr.Labels["com.docker.compose.project"]
+		// Container labels only give us the project name, not the compose files.
+		// Create identity with empty ComposeFiles - this is intentional, as
+		// the Matches() method will handle comparison with services that
+		// do have ComposeFiles.
+		newContainer.ProjectIdentity, _ = NewComposeProjectIdentity(
+			ctr.Labels["com.docker.compose.project"],
+			nil, // containers don't have compose file info from labels
+		)
 		newContainer.ContainerNumber = ctr.Labels["com.docker.compose.container"]
 		newContainer.OneOff = ctr.Labels["com.docker.compose.oneoff"] == "True"
 
@@ -429,7 +480,8 @@ func (c *DockerCommand) GetContainers(existingContainers []*Container) ([]*Conta
 	return ownContainers, nil
 }
 
-// GetServices gets services
+// GetServices gets services from the local compose project.
+// Requires LocalProjectName to be set before calling.
 func (c *DockerCommand) GetServices() ([]*Service, error) {
 	if !c.InDockerComposeProject {
 		return nil, nil
@@ -445,16 +497,44 @@ func (c *DockerCommand) GetServices() ([]*Service, error) {
 	// service1
 	// service2
 
+	identity, _ := NewComposeProjectIdentity(c.LocalProjectName, c.Config.ComposeFiles)
+
 	lines := utils.SplitLines(output)
 	services := make([]*Service, len(lines))
 	for i, str := range lines {
 		services[i] = &Service{
-			Name:          str,
-			ID:            c.LocalProjectName + "-" + str,
-			ProjectName:   c.LocalProjectName,
-			OSCommand:     c.OSCommand,
-			Log:           c.Log,
-			DockerCommand: c,
+			Name:            str,
+			ID:              identity.MakeServiceID(str),
+			ProjectIdentity: identity,
+			OSCommand:       c.OSCommand,
+			Log:             c.Log,
+			DockerCommand:   c,
+		}
+	}
+
+	return services, nil
+}
+
+// GetServicesWithProject gets services for a specific project identified by name.
+// Used when -p is passed outside a compose directory.
+func (c *DockerCommand) GetServicesWithProject(projectName string) ([]*Service, error) {
+	identity, _ := NewComposeProjectIdentity(projectName, c.Config.ComposeFiles)
+	composeCommand := c.Config.UserConfig.CommandTemplates.DockerCompose + identity.ComposeArgs()
+	output, err := c.OSCommand.RunCommandWithOutput(fmt.Sprintf("%s config --services", composeCommand))
+	if err != nil {
+		return nil, err
+	}
+
+	lines := utils.SplitLines(output)
+	services := make([]*Service, len(lines))
+	for i, str := range lines {
+		services[i] = &Service{
+			Name:            str,
+			ID:              identity.MakeServiceID(str),
+			ProjectIdentity: identity,
+			OSCommand:       c.OSCommand,
+			Log:             c.Log,
+			DockerCommand:   c,
 		}
 	}
 

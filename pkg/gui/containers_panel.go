@@ -27,7 +27,8 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 		}
 
 		return !lo.SomeBy(gui.Panels.Services.List.GetAllItems(), func(service *commands.Service) bool {
-			return service.Name == container.ServiceName && service.ProjectName == container.ProjectName
+			return service.Name == container.ServiceName &&
+				service.ProjectIdentity.Matches(container.ProjectIdentity)
 		})
 	}
 
@@ -105,11 +106,15 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 
 				// Filter by selected project. Containers with no project (truly
 				// standalone, not from any compose project) are always shown.
-				selectedProject := gui.getSelectedProjectName()
-				if selectedProject == "" {
-					selectedProject = gui.DockerCommand.LocalProjectName
+				selectedIdentity := gui.getSelectedProjectIdentity()
+				if selectedIdentity.IsEmpty() {
+					selectedIdentity, _ = commands.NewComposeProjectIdentity(
+						gui.DockerCommand.LocalProjectName,
+						gui.DockerCommand.Config.ComposeFiles,
+					)
 				}
-				if selectedProject != "" && container.ProjectName != "" && container.ProjectName != selectedProject {
+				if !selectedIdentity.IsEmpty() && !container.ProjectIdentity.IsEmpty() &&
+					!container.ProjectIdentity.Matches(selectedIdentity) {
 					return false
 				}
 			}

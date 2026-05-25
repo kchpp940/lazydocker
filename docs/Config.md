@@ -78,11 +78,11 @@ commandTemplates:
   rebuildService: '{{ .DockerCompose }} up -d --build {{ .Service.Name }}'
   recreateService: '{{ .DockerCompose }} up -d --force-recreate {{ .Service.Name }}'
   allLogs: '{{ .DockerCompose }} logs --tail=300 --follow'
-  viewAllLogs: '{{ .DockerCompose }} logs'
+  viewAlLogs: '{{ .DockerCompose }} logs'
   dockerComposeConfig: '{{ .DockerCompose }} config'
   checkDockerComposeConfig: '{{ .DockerCompose }} config --quiet'
   serviceTop: '{{ .DockerCompose }} top {{ .Service.Name }}'
-os:
+oS:
   openCommand: open {{filename}}
   openLinkCommand: open {{link}}
 stats:

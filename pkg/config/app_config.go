@@ -15,7 +15,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/OpenPeeDeeP/xdg"
@@ -51,7 +50,7 @@ type UserConfig struct {
 	BulkCommands CustomCommands `yaml:"bulkCommands,omitempty"`
 
 	// OS determines what defaults are set for opening files and links
-	OS OSConfig `yaml:"os,omitempty"`
+	OS OSConfig `yaml:"oS,omitempty"`
 
 	// Stats determines how long lazydocker will gather container stats for, and
 	// what stat info to graph
@@ -90,7 +89,7 @@ type GuiConfig struct {
 
 	// IgnoreMouseEvents is for when you do not want to use your mouse to interact
 	// with anything
-	IgnoreMouseEvents bool `yaml:"ignoreMouseEvents,omitempty"`
+	IgnoreMouseEvents bool `yaml:"mouseEvents,omitempty"`
 
 	// Theme determines what colors and color attributes your panel borders have.
 	// I always set inactiveBorderColor to black because in my terminal it's more
@@ -205,7 +204,7 @@ type CommandTemplatesConfig struct {
 	AllLogs string `yaml:"allLogs,omitempty"`
 
 	// ViewAllLogs is the command we use when you want to see all logs in a subprocess with no filtering
-	ViewAllLogs string `yaml:"viewAllLogs,omitempty"`
+	ViewAllLogs string `yaml:"viewAlLogs,omitempty"`
 
 	// DockerComposeConfig is the command for viewing the config of your docker
 	// compose. It basically prints out the yaml from your docker-compose.yml
@@ -489,6 +488,10 @@ type AppConfig struct {
 	ConfigDir   string
 	ProjectDir  string
 	ProjectName string
+	// ComposeFiles contains the compose files specified via -f flags.
+	// Stored separately from the command template so we can properly
+	// associate services/containers with their project identity.
+	ComposeFiles []string
 }
 
 // NewAppConfig makes a new app config
@@ -503,22 +506,18 @@ func NewAppConfig(name, version, commit, date string, buildSource string, debugg
 		return nil, err
 	}
 
-	// Pass compose files as individual -f flags to docker compose
-	if len(composeFiles) > 0 {
-		userConfig.CommandTemplates.DockerCompose += " -f " + strings.Join(composeFiles, " -f ")
-	}
-
 	appConfig := &AppConfig{
-		Name:        name,
-		Version:     version,
-		Commit:      commit,
-		BuildDate:   date,
-		Debug:       debuggingFlag || os.Getenv("DEBUG") == "TRUE",
-		BuildSource: buildSource,
-		UserConfig:  userConfig,
-		ConfigDir:   configDir,
-		ProjectDir:  projectDir,
-		ProjectName: projectName,
+		Name:         name,
+		Version:      version,
+		Commit:       commit,
+		BuildDate:    date,
+		Debug:        debuggingFlag || os.Getenv("DEBUG") == "TRUE",
+		BuildSource:  buildSource,
+		UserConfig:   userConfig,
+		ConfigDir:    configDir,
+		ProjectDir:   projectDir,
+		ProjectName:  projectName,
+		ComposeFiles: composeFiles,
 	}
 
 	return appConfig, nil
@@ -579,12 +578,7 @@ func loadUserConfig(configDir string, base *UserConfig) (*UserConfig, error) {
 		return nil, err
 	}
 
-	normalized, err := NormalizeYAMLContent(content)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := yaml.Unmarshal(normalized, base); err != nil {
+	if err := yaml.Unmarshal(content, base); err != nil {
 		return nil, err
 	}
 
