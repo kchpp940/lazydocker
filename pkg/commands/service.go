@@ -17,7 +17,6 @@ type Service struct {
 	OSCommand     *OSCommand
 	Log           *logrus.Entry
 	Container     *Container
-	Containers    []*Container
 	DockerCommand LimitedDockerCommand
 }
 

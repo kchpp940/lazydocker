@@ -14,7 +14,7 @@ import (
 	"github.com/samber/lo"
 )
 
-func GetContainerDisplayStrings(guiConfig *config.GuiConfig, alertsConfig *config.AlertsConfig, container *commands.Container) []string {
+func GetContainerDisplayStrings(guiConfig *config.GuiConfig, container *commands.Container) []string {
 	return []string{
 		getContainerDisplayStatus(guiConfig, container),
 		getContainerDisplaySubstatus(guiConfig, container),
@@ -22,7 +22,6 @@ func GetContainerDisplayStrings(guiConfig *config.GuiConfig, alertsConfig *confi
 		getDisplayCPUPerc(container),
 		utils.ColoredString(displayPorts(container), color.FgYellow),
 		utils.ColoredString(displayContainerImage(container), color.FgMagenta),
-		getAlertBadge(alertsConfig, container),
 	}
 }
 
@@ -200,31 +199,4 @@ func getContainerColor(c *commands.Container) color.Attribute {
 	default:
 		return color.FgWhite
 	}
-}
-
-// getAlertBadge returns a red badge summarising the triggered alerts for the
-// container, or an empty string when no alert threshold is exceeded.
-// When the alerts config is disabled (the default) this returns "" and has no
-// measurable impact on rendering.
-func getAlertBadge(alertsConfig *config.AlertsConfig, c *commands.Container) string {
-	alerts := commands.EvaluateContainerAlerts(alertsConfig, c)
-	if len(alerts) == 0 {
-		return ""
-	}
-
-	kinds := lo.Map(alerts, func(a commands.Alert, _ int) string {
-		switch a.Kind {
-		case commands.AlertCPU:
-			return "C"
-		case commands.AlertMemory:
-			return "M"
-		case commands.AlertRestart:
-			return "R"
-		case commands.AlertUnhealthy:
-			return "U"
-		default:
-			return "?"
-		}
-	})
-	return utils.ColoredString(fmt.Sprintf("[%s]", strings.Join(kinds, "")), color.FgRed)
 }

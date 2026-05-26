@@ -143,26 +143,3 @@ replacements:
     '123456789012.dkr.ecr.us-east-1.amazonaws.com': '<prod>'
     '923456789999.dkr.ecr.us-east-1.amazonaws.com': '<dev>'
 ```
-
-## Resource Alerts
-
-You can configure resource anomaly alerts that will appear as red badges on
-the Containers and Services panels and be summarised in an "Alerts" tab on the
-main view. When any threshold is exceeded, the corresponding container or
-service row is marked with a badge like `[CMRU]` (CPU / Memory / Restarts /
-Unhealthy).
-
-All thresholds are disabled by default. Set any value below zero to disable
-that particular alert.
-
-```yaml
-alerts:
-  cpuPercent: 80       # alert when CPU usage exceeds this percentage
-  memoryPercent: 85    # alert when memory usage exceeds this percentage
-  restartCount: 3      # alert when restart count is at or above this value
-  unhealthy: true      # alert when container health status is "unhealthy"
-```
-
-Once configured, select a container or service and switch to the `Alerts`
-tab in the main view to see a detailed breakdown of which thresholds were
-exceeded and by how much.

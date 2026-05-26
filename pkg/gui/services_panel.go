@@ -2,7 +2,6 @@ package gui
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/fatih/color"
@@ -21,7 +20,7 @@ func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
 	return &panels.SideListPanel[*commands.Service]{
 		ContextState: &panels.ContextState[*commands.Service]{
 			GetMainTabs: func() []panels.MainTab[*commands.Service] {
-				tabs := []panels.MainTab[*commands.Service]{
+				return []panels.MainTab[*commands.Service]{
 					{
 						Key:    "logs",
 						Title:  gui.Tr.LogsTitle,
@@ -48,14 +47,6 @@ func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
 						Render: gui.renderServiceTop,
 					},
 				}
-				if gui.Config.UserConfig.Alerts.Enabled() {
-					tabs = append(tabs, panels.MainTab[*commands.Service]{
-						Key:    "alerts",
-						Title:  gui.Tr.AlertsTitle,
-						Render: gui.renderServiceAlerts,
-					})
-				}
-				return tabs
 			},
 			GetItemContextCacheKey: func(service *commands.Service) string {
 				if service.Container == nil {
@@ -95,7 +86,7 @@ func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
 			return service.ProjectName == selectedProject
 		},
 		GetTableCells: func(service *commands.Service) []string {
-			return presentation.GetServiceDisplayStrings(&gui.Config.UserConfig.Gui, &gui.Config.UserConfig.Alerts, service)
+			return presentation.GetServiceDisplayStrings(&gui.Config.UserConfig.Gui, service)
 		},
 		Hide: func() bool {
 			return !gui.DockerCommand.IsProjectScoped()
@@ -125,19 +116,6 @@ func (gui *Gui) renderServiceStats(service *commands.Service) tasks.TaskFunc {
 	}
 
 	return gui.renderContainerStats(service.Container)
-}
-
-func (gui *Gui) renderServiceAlerts(service *commands.Service) tasks.TaskFunc {
-	return gui.NewSimpleRenderStringTask(func() string {
-		if service.Container == nil {
-			return gui.Tr.NoContainer
-		}
-		contents, err := presentation.RenderServiceAlertSummary(&gui.Config.UserConfig.Alerts, service)
-		if err != nil {
-			return err.Error()
-		}
-		return contents
-	})
 }
 
 func (gui *Gui) renderServiceTop(service *commands.Service) tasks.TaskFunc {
@@ -192,16 +170,14 @@ func (gui *Gui) handleServiceRemoveMenu(g *gocui.Gui, v *gocui.View) error {
 		return gui.createErrorPanel(gui.Tr.CannotManageNonLocalService)
 	}
 
-	composeCommand := gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}).DockerCompose
-
 	options := []*commandOption{
 		{
 			description: gui.Tr.Remove,
-			command:     fmt.Sprintf("%s rm --stop --force %s", composeCommand, service.Name),
+			command:     gui.DockerCommand.BuildComposeCommand(service, nil, "rm", "--stop", "--force", service.Name),
 		},
 		{
 			description: gui.Tr.RemoveWithVolumes,
-			command:     fmt.Sprintf("%s rm --stop --force -v %s", composeCommand, service.Name),
+			command:     gui.DockerCommand.BuildComposeCommand(service, nil, "rm", "--stop", "--force", "-v", service.Name),
 		},
 	}
 

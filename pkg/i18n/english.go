@@ -122,7 +122,6 @@ type TranslationSet struct {
 	NoContainerForService       string
 	CannotDisplayEnvVariables   string
 	CannotManageNonLocalService string
-	AlertsTitle                 string
 
 	No  string
 	Yes string
@@ -145,13 +144,13 @@ type TranslationSet struct {
 	SavedProfiles        string
 	ProfileKeybindings   string
 	SwitchProfile        string
-	SwitchProfileTitle   string
 	CreateProfile        string
-	CreateProfileTitle   string
 	DeleteProfile        string
-	DeleteProfileTitle   string
-	ClearActiveProfile   string
 	CurrentlyActive      string
+	ClearActiveProfile   string
+	SwitchProfileTitle   string
+	CreateProfileTitle   string
+	DeleteProfileTitle   string
 	ConfirmDeleteProfile string
 }
 
@@ -260,7 +259,6 @@ func englishSet() TranslationSet {
 		NoContainerForService:       "No logs to show; service is not associated with a container",
 		CannotDisplayEnvVariables:   "Something went wrong while displaying environment variables",
 		CannotManageNonLocalService: "This service belongs to a different compose project. Run lazydocker from that project's directory to manage it.",
-		AlertsTitle:                 "Alerts",
 
 		NoContainers: "No containers",
 		NoContainer:  "No container",
@@ -299,19 +297,19 @@ func englishSet() TranslationSet {
 		FocusNetworks:   "focus networks panel",
 
 		ProfilesTitle:        "Profiles",
-		ActiveProfile:        "Active profile",
+		ActiveProfile:        "Active Profile",
 		NoActiveProfile:      "No active profile",
-		NoProfilesSaved:      "No profiles saved. Press 'N' to create a new profile from current settings.",
+		NoProfilesSaved:      "No profiles saved",
 		SavedProfiles:        "Saved Profiles",
-		ProfileKeybindings:   "Keybindings",
+		ProfileKeybindings:   "Profile Keybindings",
 		SwitchProfile:        "switch profile",
-		SwitchProfileTitle:   "Switch Profile",
-		CreateProfile:        "create profile",
-		CreateProfileTitle:   "Create Profile (enter name)",
+		CreateProfile:        "create profile from current",
 		DeleteProfile:        "delete profile",
-		DeleteProfileTitle:   "Delete Profile",
-		ClearActiveProfile:   "Clear active profile",
 		CurrentlyActive:      "active",
-		ConfirmDeleteProfile: "Delete profile '%s'?",
+		ClearActiveProfile:   "Clear active profile",
+		SwitchProfileTitle:   "Switch Profile",
+		CreateProfileTitle:   "Create Profile",
+		DeleteProfileTitle:   "Delete Profile",
+		ConfirmDeleteProfile: "Are you sure you want to delete profile '%s'?",
 	}
 }

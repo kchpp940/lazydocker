@@ -132,28 +132,5 @@ func chineseSet() TranslationSet {
 		LcNextScreenMode: "下一个屏幕模式（正常/半屏/全屏）",
 		LcPrevScreenMode: "上一个屏幕模式",
 		FilterPrompt:     "筛选",
-
-		FocusProjects:   "聚焦项目面板",
-		FocusServices:   "聚焦服务面板",
-		FocusContainers: "聚焦容器面板",
-		FocusImages:     "聚焦镜像面板",
-		FocusVolumes:    "聚焦卷面板",
-		FocusNetworks:   "聚焦网络面板",
-
-		ProfilesTitle:        "配置文件",
-		ActiveProfile:        "当前配置文件",
-		NoActiveProfile:      "未激活配置文件",
-		NoProfilesSaved:      "没有保存的配置文件。按 'N' 从当前设置创建新的配置文件。",
-		SavedProfiles:        "已保存的配置文件",
-		ProfileKeybindings:   "快捷键",
-		SwitchProfile:        "切换配置文件",
-		SwitchProfileTitle:   "切换配置文件",
-		CreateProfile:        "创建配置文件",
-		CreateProfileTitle:   "创建配置文件（输入名称）",
-		DeleteProfile:        "删除配置文件",
-		DeleteProfileTitle:   "删除配置文件",
-		ClearActiveProfile:   "清除当前配置文件",
-		CurrentlyActive:      "当前",
-		ConfirmDeleteProfile: "删除配置文件 '%s'?",
 	}
 }

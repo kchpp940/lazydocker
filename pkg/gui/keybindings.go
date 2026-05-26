@@ -149,27 +149,7 @@ func (gui *Gui) GetInitialKeybindings() []*Binding {
 			Handler:     gui.handleViewAllLogs,
 			Description: gui.Tr.ViewLogs,
 		},
-		{
-			ViewName:    "project",
-			Key:         'P',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleSwitchProfile,
-			Description: gui.Tr.SwitchProfile,
-		},
-		{
-			ViewName:    "project",
-			Key:         'N',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleCreateProfile,
-			Description: gui.Tr.CreateProfile,
-		},
-		{
-			ViewName:    "project",
-			Key:         'D',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleDeleteProfile,
-			Description: gui.Tr.DeleteProfile,
-		},
+
 		{
 			ViewName: "menu",
 			Key:      gocui.KeyEsc,

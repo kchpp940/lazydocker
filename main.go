@@ -78,7 +78,7 @@ func main() {
 		log.Fatal(err.Error())
 	}
 
-	app, err := app.NewApp(appConfig)
+	app, err := app.NewApp(appConfig, composeFiles)
 	if err == nil {
 		err = app.Run()
 	}

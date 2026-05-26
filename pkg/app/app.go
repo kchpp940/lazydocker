@@ -27,7 +27,7 @@ type App struct {
 }
 
 // NewApp bootstrap a new application
-func NewApp(config *config.AppConfig) (*App, error) {
+func NewApp(config *config.AppConfig, composeFiles []string) (*App, error) {
 	app := &App{
 		closers:   []io.Closer{},
 		Config:    config,
@@ -41,9 +41,7 @@ func NewApp(config *config.AppConfig) (*App, error) {
 	}
 	app.OSCommand = commands.NewOSCommand(app.Log, config)
 
-	// here is the place to make use of the docker-compose.yml file in the current directory
-
-	app.DockerCommand, err = commands.NewDockerCommand(app.Log, app.OSCommand, app.Tr, app.Config, app.ErrorChan)
+	app.DockerCommand, err = commands.NewDockerCommand(app.Log, app.OSCommand, app.Tr, app.Config, app.ErrorChan, composeFiles)
 	if err != nil {
 		return app, err
 	}
