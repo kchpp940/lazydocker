@@ -14,19 +14,19 @@ func (gui *Gui) QueueTask(f func(ctx context.Context)) error {
 type RenderStringTaskOpts struct {
 	Autoscroll    bool
 	Wrap          bool
-	GetStrContent func(gen int64) string
+	GetStrContent func() string
 }
 
 type TaskOpts struct {
 	Autoscroll bool
 	Wrap       bool
-	Func       func(ctx context.Context, gen int64)
+	Func       func(ctx context.Context)
 }
 
 type TickerTaskOpts struct {
 	Duration   time.Duration
-	Before     func(ctx context.Context, gen int64)
-	Func       func(ctx context.Context, notifyStopped chan struct{}, gen int64)
+	Before     func(ctx context.Context)
+	Func       func(ctx context.Context, notifyStopped chan struct{})
 	Autoscroll bool
 	Wrap       bool
 }
@@ -35,8 +35,8 @@ func (gui *Gui) NewRenderStringTask(opts RenderStringTaskOpts) tasks.TaskFunc {
 	taskOpts := TaskOpts{
 		Autoscroll: opts.Autoscroll,
 		Wrap:       opts.Wrap,
-		Func: func(ctx context.Context, gen int64) {
-			gui.RenderStringMain(opts.GetStrContent(gen), gen)
+		Func: func(ctx context.Context) {
+			gui.RenderStringMain(opts.GetStrContent())
 		},
 	}
 
@@ -46,7 +46,7 @@ func (gui *Gui) NewRenderStringTask(opts RenderStringTaskOpts) tasks.TaskFunc {
 // assumes it's cheap to obtain the content (otherwise we would pass a function that returns the content)
 func (gui *Gui) NewSimpleRenderStringTask(getContent func() string) tasks.TaskFunc {
 	return gui.NewRenderStringTask(RenderStringTaskOpts{
-		GetStrContent: func(_ int64) string { return getContent() },
+		GetStrContent: getContent,
 		Autoscroll:    false,
 		Wrap:          gui.Config.UserConfig.Gui.WrapMainPanel,
 	})
@@ -58,9 +58,7 @@ func (gui *Gui) NewTask(opts TaskOpts) tasks.TaskFunc {
 		mainView.Autoscroll = opts.Autoscroll
 		mainView.Wrap = opts.Wrap
 
-		gen := gui.getMainViewGeneration()
-
-		opts.Func(ctx, gen)
+		opts.Func(ctx)
 	}
 }
 
@@ -70,14 +68,14 @@ func (gui *Gui) NewTask(opts TaskOpts) tasks.TaskFunc {
 func (gui *Gui) NewTickerTask(opts TickerTaskOpts) tasks.TaskFunc {
 	notifyStopped := make(chan struct{}, 10)
 
-	task := func(ctx context.Context, gen int64) {
+	task := func(ctx context.Context) {
 		if opts.Before != nil {
-			opts.Before(ctx, gen)
+			opts.Before(ctx)
 		}
 		tickChan := time.NewTicker(opts.Duration)
 		defer tickChan.Stop()
 		// calling f first so that we're not waiting for the first tick
-		opts.Func(ctx, notifyStopped, gen)
+		opts.Func(ctx, notifyStopped)
 		for {
 			select {
 			case <-notifyStopped:
@@ -88,7 +86,7 @@ func (gui *Gui) NewTickerTask(opts TickerTaskOpts) tasks.TaskFunc {
 				return
 			case <-tickChan.C:
 				gui.Log.Info("running ticker task again")
-				opts.Func(ctx, notifyStopped, gen)
+				opts.Func(ctx, notifyStopped)
 			}
 		}
 	}

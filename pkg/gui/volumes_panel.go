@@ -162,18 +162,19 @@ func (gui *Gui) handlePruneVolumes() error {
 }
 
 func (gui *Gui) handleVolumesCustomCommand(g *gocui.Gui, v *gocui.View) error {
-	volume, err := gui.Panels.Volumes.GetSelectedItem()
-	if err != nil {
-		return nil
-	}
-
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
-		Volume: volume,
-	})
-
 	customCommands := gui.Config.UserConfig.CustomCommands.Volumes
 
-	return gui.createCustomCommandMenu(customCommands, commandObject)
+	buildCommandObject := func() commands.CommandObject {
+		volume, err := gui.Panels.Volumes.GetSelectedItem()
+		if err != nil {
+			return gui.DockerCommand.NewCommandObject(commands.CommandObject{})
+		}
+		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Volume: volume,
+		})
+	}
+
+	return gui.createCustomCommandMenu(customCommands, buildCommandObject)
 }
 
 func (gui *Gui) handleVolumesBulkCommand(g *gocui.Gui, v *gocui.View) error {
@@ -185,7 +186,20 @@ func (gui *Gui) handleVolumesBulkCommand(g *gocui.Gui, v *gocui.View) error {
 	}
 
 	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Volumes...)
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
 
-	return gui.createBulkCommandMenu(bulkCommands, commandObject)
+	buildCommandObject := func() commands.CommandObject {
+		volumes := gui.Panels.Volumes.List.GetAllItems()
+		var vol *commands.Volume
+		if len(volumes) > 0 {
+			vol = volumes[0]
+		}
+		project, _ := gui.Panels.Projects.GetSelectedItem()
+		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Volume:  vol,
+			Volumes: volumes,
+			Project: project,
+		})
+	}
+
+	return gui.createBulkCommandMenu(bulkCommands, buildCommandObject)
 }

@@ -150,18 +150,19 @@ func (gui *Gui) handlePruneNetworks() error {
 }
 
 func (gui *Gui) handleNetworksCustomCommand(g *gocui.Gui, v *gocui.View) error {
-	network, err := gui.Panels.Networks.GetSelectedItem()
-	if err != nil {
-		return nil
-	}
-
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
-		Network: network,
-	})
-
 	customCommands := gui.Config.UserConfig.CustomCommands.Networks
 
-	return gui.createCustomCommandMenu(customCommands, commandObject)
+	buildCommandObject := func() commands.CommandObject {
+		network, err := gui.Panels.Networks.GetSelectedItem()
+		if err != nil {
+			return gui.DockerCommand.NewCommandObject(commands.CommandObject{})
+		}
+		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Network: network,
+		})
+	}
+
+	return gui.createCustomCommandMenu(customCommands, buildCommandObject)
 }
 
 func (gui *Gui) handleNetworksBulkCommand(g *gocui.Gui, v *gocui.View) error {
@@ -173,7 +174,20 @@ func (gui *Gui) handleNetworksBulkCommand(g *gocui.Gui, v *gocui.View) error {
 	}
 
 	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Networks...)
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
 
-	return gui.createBulkCommandMenu(bulkCommands, commandObject)
+	buildCommandObject := func() commands.CommandObject {
+		networks := gui.Panels.Networks.List.GetAllItems()
+		var net *commands.Network
+		if len(networks) > 0 {
+			net = networks[0]
+		}
+		project, _ := gui.Panels.Projects.GetSelectedItem()
+		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Network:  net,
+			Networks: networks,
+			Project:  project,
+		})
+	}
+
+	return gui.createBulkCommandMenu(bulkCommands, buildCommandObject)
 }

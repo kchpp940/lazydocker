@@ -67,7 +67,7 @@ func (gui *Gui) getImagesPanel() *panels.SideListPanel[*commands.Image] {
 
 func (gui *Gui) renderImageConfigTask(image *commands.Image) tasks.TaskFunc {
 	return gui.NewRenderStringTask(RenderStringTaskOpts{
-		GetStrContent: func(_ int64) string { return gui.imageConfigStr(image) },
+		GetStrContent: func() string { return gui.imageConfigStr(image) },
 		Autoscroll:    false,
 		Wrap:          false, // don't care what your config is this page is ugly without wrapping
 	})
@@ -192,18 +192,19 @@ func (gui *Gui) handlePruneImages() error {
 }
 
 func (gui *Gui) handleImagesCustomCommand(g *gocui.Gui, v *gocui.View) error {
-	img, err := gui.Panels.Images.GetSelectedItem()
-	if err != nil {
-		return nil
-	}
-
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
-		Image: img,
-	})
-
 	customCommands := gui.Config.UserConfig.CustomCommands.Images
 
-	return gui.createCustomCommandMenu(customCommands, commandObject)
+	buildCommandObject := func() commands.CommandObject {
+		img, err := gui.Panels.Images.GetSelectedItem()
+		if err != nil {
+			return gui.DockerCommand.NewCommandObject(commands.CommandObject{})
+		}
+		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Image: img,
+		})
+	}
+
+	return gui.createCustomCommandMenu(customCommands, buildCommandObject)
 }
 
 func (gui *Gui) handleImagesBulkCommand(g *gocui.Gui, v *gocui.View) error {
@@ -215,7 +216,20 @@ func (gui *Gui) handleImagesBulkCommand(g *gocui.Gui, v *gocui.View) error {
 	}
 
 	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Images...)
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
 
-	return gui.createBulkCommandMenu(bulkCommands, commandObject)
+	buildCommandObject := func() commands.CommandObject {
+		images := gui.Panels.Images.List.GetAllItems()
+		var img *commands.Image
+		if len(images) > 0 {
+			img = images[0]
+		}
+		project, _ := gui.Panels.Projects.GetSelectedItem()
+		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Image:   img,
+			Images:  images,
+			Project: project,
+		})
+	}
+
+	return gui.createBulkCommandMenu(bulkCommands, buildCommandObject)
 }

@@ -58,7 +58,6 @@ func (gui *Gui) handleMenuPress() error {
 
 func (gui *Gui) Menu(opts CreateMenuOptions) error {
 	if !opts.HideCancel {
-		// this is mutative but I'm okay with that for now
 		opts.Items = append(opts.Items, &types.MenuItem{
 			LabelColumns: []string{gui.Tr.Cancel},
 			OnPress: func() error {
@@ -70,22 +69,36 @@ func (gui *Gui) Menu(opts CreateMenuOptions) error {
 	maxColumnSize := 1
 
 	for _, item := range opts.Items {
-		if item.LabelColumns == nil {
-			item.LabelColumns = []string{item.Label}
+		columns := item.LabelColumns
+		if item.GetLabelColumns != nil {
+			columns = item.GetLabelColumns()
+		}
+		if columns == nil {
+			columns = []string{item.Label}
+			item.LabelColumns = columns
 		}
 
-		if item.OpensMenu {
-			item.LabelColumns[0] = utils.OpensMenuStyle(item.LabelColumns[0])
+		if item.OpensMenu && len(columns) > 0 {
+			columns[0] = utils.OpensMenuStyle(columns[0])
 		}
 
-		maxColumnSize = utils.Max(maxColumnSize, len(item.LabelColumns))
+		maxColumnSize = utils.Max(maxColumnSize, len(columns))
 	}
 
 	for _, item := range opts.Items {
-		if len(item.LabelColumns) < maxColumnSize {
-			// we require that each item has the same number of columns so we're padding out with blank strings
-			// if this item has too few
-			item.LabelColumns = append(item.LabelColumns, make([]string, maxColumnSize-len(item.LabelColumns))...)
+		originalGetLabelColumns := item.GetLabelColumns
+		if originalGetLabelColumns != nil {
+			item.GetLabelColumns = func() []string {
+				columns := originalGetLabelColumns()
+				if len(columns) < maxColumnSize {
+					columns = append(columns, make([]string, maxColumnSize-len(columns))...)
+				}
+				return columns
+			}
+		} else {
+			if len(item.LabelColumns) < maxColumnSize {
+				item.LabelColumns = append(item.LabelColumns, make([]string, maxColumnSize-len(item.LabelColumns))...)
+			}
 		}
 	}
 

@@ -45,9 +45,6 @@ type Gui struct {
 	Mutexes
 
 	Panels Panels
-
-	mainViewGenerationMutex deadlock.Mutex
-	mainViewGeneration      int64
 }
 
 type Panels struct {
@@ -458,7 +455,6 @@ func (gui *Gui) ShouldRefresh(key string) bool {
 	}
 
 	gui.State.Panels.Main.ObjectKey = key
-	gui.incrementMainViewGeneration()
 	return true
 }
 

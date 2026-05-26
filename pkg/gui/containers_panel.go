@@ -233,19 +233,16 @@ func (gui *Gui) containerConfigStr(container *commands.Container) string {
 
 func (gui *Gui) renderContainerStats(container *commands.Container) tasks.TaskFunc {
 	return gui.NewTickerTask(TickerTaskOpts{
-		Func: func(ctx context.Context, notifyStopped chan struct{}, gen int64) {
+		Func: func(ctx context.Context, notifyStopped chan struct{}) {
 			contents, err := presentation.RenderStats(gui.Config.UserConfig, container, gui.Views.Main.Width())
 			if err != nil {
 				_ = gui.createErrorPanel(err.Error())
 			}
 
-			if ctx.Err() != nil {
-				return
-			}
-			gui.reRenderStringMain(contents, gen)
+			gui.reRenderStringMain(contents)
 		},
 		Duration:   time.Second,
-		Before:     func(ctx context.Context, gen int64) { gui.clearMainView() },
+		Before:     func(ctx context.Context) { gui.clearMainView() },
 		Wrap:       false, // wrapping looks bad here so we're overriding the config value
 		Autoscroll: false,
 	})
@@ -253,19 +250,16 @@ func (gui *Gui) renderContainerStats(container *commands.Container) tasks.TaskFu
 
 func (gui *Gui) renderContainerTop(container *commands.Container) tasks.TaskFunc {
 	return gui.NewTickerTask(TickerTaskOpts{
-		Func: func(ctx context.Context, notifyStopped chan struct{}, gen int64) {
+		Func: func(ctx context.Context, notifyStopped chan struct{}) {
 			contents, err := container.RenderTop(ctx)
 			if err != nil {
-				gui.RenderStringMain(err.Error(), gen)
+				gui.RenderStringMain(err.Error())
 			}
 
-			if ctx.Err() != nil {
-				return
-			}
-			gui.reRenderStringMain(contents, gen)
+			gui.reRenderStringMain(contents)
 		},
 		Duration:   time.Second,
-		Before:     func(ctx context.Context, gen int64) { gui.clearMainView() },
+		Before:     func(ctx context.Context) { gui.clearMainView() },
 		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
 		Autoscroll: false,
 	})
@@ -302,12 +296,6 @@ func (gui *Gui) refreshContainersAndServices() error {
 				gui.Panels.Services.Refocus()
 			}
 		}
-	}
-
-	// Immediately check for context changes to cancel stale tasks
-	// (e.g. if a container was deleted or restarted)
-	if err := gui.checkForContextChange(); err != nil {
-		gui.Log.Error(err)
 	}
 
 	return gui.renderContainersAndServices()
@@ -487,18 +475,19 @@ func (gui *Gui) containerExecShell(container *commands.Container) error {
 }
 
 func (gui *Gui) handleContainersCustomCommand(g *gocui.Gui, v *gocui.View) error {
-	ctr, err := gui.Panels.Containers.GetSelectedItem()
-	if err != nil {
-		return nil
-	}
-
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
-		Container: ctr,
-	})
-
 	customCommands := gui.Config.UserConfig.CustomCommands.Containers
 
-	return gui.createCustomCommandMenu(customCommands, commandObject)
+	buildCommandObject := func() commands.CommandObject {
+		ctr, err := gui.Panels.Containers.GetSelectedItem()
+		if err != nil {
+			return gui.DockerCommand.NewCommandObject(commands.CommandObject{})
+		}
+		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Container: ctr,
+		})
+	}
+
+	return gui.createCustomCommandMenu(customCommands, buildCommandObject)
 }
 
 func (gui *Gui) handleStopContainers() error {
@@ -546,9 +535,22 @@ func (gui *Gui) handleContainersBulkCommand(g *gocui.Gui, v *gocui.View) error {
 	}
 
 	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Containers...)
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
 
-	return gui.createBulkCommandMenu(bulkCommands, commandObject)
+	buildCommandObject := func() commands.CommandObject {
+		containers := gui.Panels.Containers.List.GetAllItems()
+		var ctr *commands.Container
+		if len(containers) > 0 {
+			ctr = containers[0]
+		}
+		project, _ := gui.Panels.Projects.GetSelectedItem()
+		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Container:  ctr,
+			Containers: containers,
+			Project:    project,
+		})
+	}
+
+	return gui.createBulkCommandMenu(bulkCommands, buildCommandObject)
 }
 
 // Open first port in browser

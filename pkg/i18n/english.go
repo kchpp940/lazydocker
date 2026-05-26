@@ -80,6 +80,7 @@ type TranslationSet struct {
 	NoVolumes                   string
 	NoNetworks                  string
 	NoServices                  string
+	CommandNotAvailableForThisService string
 	RemoveImage                 string
 	RemoveVolume                string
 	RemoveNetwork               string
@@ -250,6 +251,7 @@ func englishSet() TranslationSet {
 		NoVolumes:    "No volumes",
 		NoNetworks:   "No networks",
 		NoServices:   "No services",
+		CommandNotAvailableForThisService: "This command is not available for the currently selected service",
 
 		ConfirmQuit:                 "Are you sure you want to quit?",
 		ConfirmUpProject:            "Are you sure you want to 'up' your docker compose project?",

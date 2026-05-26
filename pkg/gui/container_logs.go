@@ -18,30 +18,26 @@ import (
 
 func (gui *Gui) renderContainerLogsToMain(container *commands.Container) tasks.TaskFunc {
 	return gui.NewTickerTask(TickerTaskOpts{
-		Func: func(ctx context.Context, notifyStopped chan struct{}, gen int64) {
-			gui.renderContainerLogsToMainAux(container, ctx, notifyStopped, gen)
+		Func: func(ctx context.Context, notifyStopped chan struct{}) {
+			gui.renderContainerLogsToMainAux(container, ctx, notifyStopped)
 		},
 		Duration: time.Millisecond * 200,
 		// TODO: see why this isn't working (when switching from Top tab to Logs tab in the services panel, the tops tab's content isn't removed)
-		Before:     func(ctx context.Context, gen int64) { gui.clearMainView() },
+		Before:     func(ctx context.Context) { gui.clearMainView() },
 		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
 		Autoscroll: true,
 	})
 }
 
-func (gui *Gui) renderContainerLogsToMainAux(container *commands.Container, ctx context.Context, notifyStopped chan struct{}, gen int64) {
+func (gui *Gui) renderContainerLogsToMainAux(container *commands.Container, ctx context.Context, notifyStopped chan struct{}) {
 	gui.clearMainView()
 	defer func() {
 		notifyStopped <- struct{}{}
 	}()
 
-	if !gui.mainViewGenerationMatches(gen) {
-		return
-	}
-
 	mainView := gui.Views.Main
 
-	if err := gui.writeContainerLogs(container, ctx, mainView, gen); err != nil {
+	if err := gui.writeContainerLogs(container, ctx, mainView); err != nil {
 		gui.Log.Error(err)
 	}
 
@@ -54,9 +50,6 @@ func (gui *Gui) renderContainerLogsToMainAux(container *commands.Container, ctx 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if !gui.mainViewGenerationMatches(gen) {
-				return
-			}
 			result, err := container.Inspect()
 			if err != nil {
 				// if we get an error, then the container has probably been removed so we'll get out of here
@@ -92,7 +85,7 @@ func (gui *Gui) renderLogsToStdout(container *commands.Container) {
 		}
 	}()
 
-	if err := gui.writeContainerLogs(container, ctx, os.Stdout, 0); err != nil {
+	if err := gui.writeContainerLogs(container, ctx, os.Stdout); err != nil {
 		gui.Log.Error(err)
 		return
 	}
@@ -111,7 +104,7 @@ func (gui *Gui) promptToReturn() {
 	}
 }
 
-func (gui *Gui) writeContainerLogs(ctr *commands.Container, ctx context.Context, writer io.Writer, gen int64) error {
+func (gui *Gui) writeContainerLogs(ctr *commands.Container, ctx context.Context, writer io.Writer) error {
 	readCloser, err := gui.DockerCommand.Client.ContainerLogs(ctx, ctr.ID, container.LogsOptions{
 		ShowStdout: true,
 		ShowStderr: true,
@@ -143,42 +136,17 @@ func (gui *Gui) writeContainerLogs(ctr *commands.Container, ctx context.Context,
 		}
 	}
 
-	// Wrap the writer to check the main view generation on every write.
-	// If the generation has changed (e.g. user switched tabs or containers),
-	// we return an error to stop io.Copy from writing to a stale view.
-	genWriter := &generationWriter{
-		gui:     gui,
-		writer:  writer,
-		baseGen: gen,
-	}
-
 	if ctr.Details.Config.Tty {
-		_, err = io.Copy(genWriter, readCloser)
+		_, err = io.Copy(writer, readCloser)
 		if err != nil {
 			return err
 		}
 	} else {
-		_, err = stdcopy.StdCopy(genWriter, genWriter, readCloser)
+		_, err = stdcopy.StdCopy(writer, writer, readCloser)
 		if err != nil {
 			return err
 		}
 	}
 
 	return nil
-}
-
-// generationWriter wraps an io.Writer and checks the main view generation
-// before each Write call. If the generation no longer matches, it returns
-// an error to stop the caller (typically io.Copy) from writing stale data.
-type generationWriter struct {
-	gui     *Gui
-	writer  io.Writer
-	baseGen int64
-}
-
-func (gw *generationWriter) Write(p []byte) (int, error) {
-	if gw.baseGen != 0 && !gw.gui.mainViewGenerationMatches(gw.baseGen) {
-		return 0, context.Canceled
-	}
-	return gw.writer.Write(p)
 }

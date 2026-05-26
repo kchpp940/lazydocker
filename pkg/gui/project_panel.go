@@ -162,7 +162,7 @@ func (gui *Gui) renderAllLogs(project *commands.Project) tasks.TaskFunc {
 	return gui.NewTask(TaskOpts{
 		Autoscroll: true,
 		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-		Func: func(ctx context.Context, gen int64) {
+		Func: func(ctx context.Context) {
 			gui.clearMainView()
 
 			cmd := gui.OSCommand.RunCustomCommand(
@@ -172,13 +172,8 @@ func (gui *Gui) renderAllLogs(project *commands.Project) tasks.TaskFunc {
 				),
 			)
 
-			genWriter := &generationWriter{
-				gui:     gui,
-				writer:  gui.Views.Main,
-				baseGen: gen,
-			}
-			cmd.Stdout = genWriter
-			cmd.Stderr = genWriter
+			cmd.Stdout = gui.Views.Main
+			cmd.Stderr = gui.Views.Main
 
 			gui.OSCommand.PrepareForChildren(cmd)
 			_ = cmd.Start()

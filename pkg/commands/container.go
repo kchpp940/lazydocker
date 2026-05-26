@@ -38,11 +38,6 @@ type Container struct {
 	Tr              *i18n.TranslationSet
 
 	StatsMutex deadlock.Mutex
-
-	// StatsCtx is cancelled when the container is removed from the list,
-	// causing the background stat-monitoring goroutine to exit cleanly.
-	StatsCtx    context.Context
-	StatsCancel context.CancelFunc
 }
 
 // Remove removes the container
@@ -154,13 +149,4 @@ func (c *Container) RenderTop(ctx context.Context) (string, error) {
 // after it starts.
 func (c *Container) DetailsLoaded() bool {
 	return c.Details.ContainerJSONBase != nil
-}
-
-// ClearStats clears the recorded stats history for this container.
-// Called when a container restarts or is otherwise recycled to prevent
-// stale CPU/memory graph data from persisting across restarts.
-func (c *Container) ClearStats() {
-	c.StatsMutex.Lock()
-	defer c.StatsMutex.Unlock()
-	c.StatHistory = nil
 }

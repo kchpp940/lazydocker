@@ -106,6 +106,7 @@ func spanishSet() TranslationSet {
 		NoVolumes:    "Sin volúmenes",
 		NoNetworks:   "Sin redes",
 		NoServices:   "Sin servicios",
+		CommandNotAvailableForThisService: "This command is not available for the currently selected service",
 
 		ConfirmQuit:                "¿Realmente quieres salir?",
 		ConfirmUpProject:           "¿Realmente quieres levantar tu proyecto docker compose?",

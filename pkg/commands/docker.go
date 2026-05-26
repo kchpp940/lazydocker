@@ -61,10 +61,15 @@ type LimitedDockerCommand interface {
 type CommandObject struct {
 	DockerCompose string
 	Service       *Service
+	Services      []*Service
 	Container     *Container
+	Containers    []*Container
 	Image         *Image
+	Images        []*Image
 	Volume        *Volume
+	Volumes       []*Volume
 	Network       *Network
+	Networks      []*Network
 	Project       *Project
 }
 
@@ -77,6 +82,8 @@ func (c *DockerCommand) NewCommandObject(obj CommandObject) CommandObject {
 	// docker compose targets the correct project.
 	if obj.Service != nil && obj.Service.ProjectName != "" {
 		defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Service.ProjectName)
+	} else if len(obj.Services) > 0 && obj.Services[0].ProjectName != "" {
+		defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Services[0].ProjectName)
 	} else if obj.Project != nil && obj.Project.Name != "" {
 		defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Project.Name)
 	}
@@ -191,7 +198,7 @@ func (c *DockerCommand) Close() error {
 
 func (c *DockerCommand) CreateClientStatMonitor(container *Container) {
 	container.MonitoringStats = true
-	stream, err := c.Client.ContainerStats(container.StatsCtx, container.ID, true)
+	stream, err := c.Client.ContainerStats(context.Background(), container.ID, true)
 	if err != nil {
 		// not creating error panel because if we've disconnected from docker we'll
 		// have already created an error panel
@@ -395,7 +402,6 @@ func (c *DockerCommand) GetContainers(existingContainers []*Container) ([]*Conta
 
 		// initialise the container if it's completely new
 		if newContainer == nil {
-			statsCtx, statsCancel := context.WithCancel(context.Background())
 			newContainer = &Container{
 				ID:            ctr.ID,
 				Client:        c.Client,
@@ -403,15 +409,6 @@ func (c *DockerCommand) GetContainers(existingContainers []*Container) ([]*Conta
 				Log:           c.Log,
 				DockerCommand: c,
 				Tr:            c.Tr,
-				StatsCtx:      statsCtx,
-				StatsCancel:   statsCancel,
-			}
-		} else {
-			// If the container state changed (e.g. restarted), clear the
-			// stats history so that CPU/memory graphs don't retain stale
-			// data from before the state transition.
-			if newContainer.Container.State != ctr.State {
-				newContainer.ClearStats()
 			}
 		}
 
@@ -432,22 +429,6 @@ func (c *DockerCommand) GetContainers(existingContainers []*Container) ([]*Conta
 		newContainer.OneOff = ctr.Labels["com.docker.compose.oneoff"] == "True"
 
 		ownContainers[i] = newContainer
-	}
-
-	// Cancel stats contexts for containers that no longer appear in the
-	// list (e.g. they were deleted). This causes their background
-	// stat-monitoring goroutines to exit cleanly instead of continuing
-	// to run and potentially log errors.
-	{
-		newIDs := make(map[string]bool, len(ownContainers))
-		for _, ctr := range ownContainers {
-			newIDs[ctr.ID] = true
-		}
-		for _, existing := range existingContainers {
-			if !newIDs[existing.ID] && existing.StatsCancel != nil {
-				existing.StatsCancel()
-			}
-		}
 	}
 
 	c.SetContainerDetails(ownContainers)

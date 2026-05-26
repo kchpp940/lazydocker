@@ -121,19 +121,16 @@ func (gui *Gui) renderServiceStats(service *commands.Service) tasks.TaskFunc {
 
 func (gui *Gui) renderServiceTop(service *commands.Service) tasks.TaskFunc {
 	return gui.NewTickerTask(TickerTaskOpts{
-		Func: func(ctx context.Context, notifyStopped chan struct{}, gen int64) {
+		Func: func(ctx context.Context, notifyStopped chan struct{}) {
 			contents, err := service.RenderTop(ctx)
 			if err != nil {
-				gui.RenderStringMain(err.Error(), gen)
+				gui.RenderStringMain(err.Error())
 			}
 
-			if ctx.Err() != nil {
-				return
-			}
-			gui.reRenderStringMain(contents, gen)
+			gui.reRenderStringMain(contents)
 		},
 		Duration:   time.Second,
-		Before:     func(ctx context.Context, gen int64) { gui.clearMainView() },
+		Before:     func(ctx context.Context) { gui.clearMainView() },
 		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
 		Autoscroll: false,
 	})
@@ -488,20 +485,31 @@ func (gui *Gui) handleServiceRestartMenu(g *gocui.Gui, v *gocui.View) error {
 }
 
 func (gui *Gui) handleServicesCustomCommand(g *gocui.Gui, v *gocui.View) error {
+	buildCommandObject := func() commands.CommandObject {
+		svc, err := gui.Panels.Services.GetSelectedItem()
+		if err != nil {
+			return gui.DockerCommand.NewCommandObject(commands.CommandObject{})
+		}
+		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Service:   svc,
+			Container: svc.Container,
+		})
+	}
+
+	customCommands := gui.filterServiceCommandsForCurrentService()
+
+	return gui.createCustomCommandMenu(customCommands, buildCommandObject)
+}
+
+func (gui *Gui) filterServiceCommandsForCurrentService() []config.CustomCommand {
 	service, err := gui.Panels.Services.GetSelectedItem()
 	if err != nil {
 		return nil
 	}
 
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
-		Service:   service,
-		Container: service.Container,
-	})
-
 	var customCommands []config.CustomCommand
 
 	customServiceCommands := gui.Config.UserConfig.CustomCommands.Services
-	// we only include service commands if they have no serviceNames defined or if our service happens to be one of the serviceNames defined
 L:
 	for _, cmd := range customServiceCommands {
 		if len(cmd.ServiceNames) == 0 {
@@ -510,7 +518,6 @@ L:
 		}
 		for _, serviceName := range cmd.ServiceNames {
 			if serviceName == service.Name {
-				// appending these to the top given they're more likely to be selected
 				customCommands = append([]config.CustomCommand{cmd}, customCommands...)
 				continue L
 			}
@@ -521,15 +528,27 @@ L:
 		customCommands = append(customCommands, gui.Config.UserConfig.CustomCommands.Containers...)
 	}
 
-	return gui.createCustomCommandMenu(customCommands, commandObject)
+	return customCommands
 }
 
 func (gui *Gui) handleServicesBulkCommand(g *gocui.Gui, v *gocui.View) error {
-	project, _ := gui.Panels.Projects.GetSelectedItem()
 	bulkCommands := gui.Config.UserConfig.BulkCommands.Services
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project})
 
-	return gui.createBulkCommandMenu(bulkCommands, commandObject)
+	buildCommandObject := func() commands.CommandObject {
+		services := gui.Panels.Services.List.GetAllItems()
+		var svc *commands.Service
+		if len(services) > 0 {
+			svc = services[0]
+		}
+		project, _ := gui.Panels.Projects.GetSelectedItem()
+		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Service:  svc,
+			Services: services,
+			Project:  project,
+		})
+	}
+
+	return gui.createBulkCommandMenu(bulkCommands, buildCommandObject)
 }
 
 func (gui *Gui) handleServicesExecShell(g *gocui.Gui, v *gocui.View) error {

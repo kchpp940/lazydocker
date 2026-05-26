@@ -56,14 +56,6 @@ func (t *TaskManager) Close() {
 	}
 }
 
-// CancelCurrentTask cancels the currently running task, if any.
-// Unlike Close, it does not block waiting for the task to stop.
-func (t *TaskManager) CancelCurrentTask() {
-	if t.currentTask != nil {
-		t.currentTask.cancel()
-	}
-}
-
 func (t *TaskManager) NewTask(f func(ctx context.Context)) error {
 	go func() {
 		t.taskIDMutex.Lock()

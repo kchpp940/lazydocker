@@ -111,6 +111,7 @@ func portugueseSet() TranslationSet {
 		NoVolumes:    "Sem volumes",
 		NoNetworks:   "Sem redes",
 		NoServices:   "Sem serviços",
+		CommandNotAvailableForThisService: "This command is not available for the currently selected service",
 
 		ConfirmQuit:                 "Tem certeza que deseja sair?",
 		ConfirmUpProject:            "Tem certeza que deseja 'iniciar' seu projeto docker compose?",
