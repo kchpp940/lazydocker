@@ -61,11 +61,7 @@ func (gui *Gui) getImagesPanel() *panels.SideListPanel[*commands.Image] {
 
 			return a.ID < b.ID
 		},
-		GetTableCells:   presentation.GetImageDisplayStrings,
-		AdvancedFilter: ImageMatchesFilter,
-		SupportedFields: []string{
-			"name", "tag", "image", "id", "label", "created",
-		},
+		GetTableCells: presentation.GetImageDisplayStrings,
 	}
 }
 
@@ -116,11 +112,11 @@ func (gui *Gui) refreshStateImages() error {
 }
 
 func (gui *Gui) FilterString(view *gocui.View) string {
-	if gui.State.Filter.active {
+	if gui.State.Filter.panel != nil && gui.State.Filter.panel.GetView() != view {
 		return ""
 	}
 
-	return gui.State.Filter.committedNeedle
+	return gui.State.Filter.needle
 }
 
 func (gui *Gui) handleImagesRemoveMenu(g *gocui.Gui, v *gocui.View) error {

@@ -136,6 +136,19 @@ type TranslationSet struct {
 	FocusImages     string
 	FocusVolumes    string
 	FocusNetworks   string
+
+	Following             string
+	Paused                string
+	Highlight             string
+	EnterHighlightKeyword string
+	ClearHighlight        string
+	EnterTimestamp        string
+	TimestampNotFound     string
+	LogsCopied            string
+	ToggleFollow          string
+	CopyVisibleLogs       string
+	JumpToTimestamp       string
+	HighlightKeyword      string
 }
 
 func englishSet() TranslationSet {
@@ -279,5 +292,18 @@ func englishSet() TranslationSet {
 		FocusImages:     "focus images panel",
 		FocusVolumes:    "focus volumes panel",
 		FocusNetworks:   "focus networks panel",
+
+		Following:             "Following",
+		Paused:                "Paused",
+		Highlight:             "Highlight",
+		EnterHighlightKeyword: "Enter keyword to highlight:",
+		ClearHighlight:        "clear highlight",
+		EnterTimestamp:        "Enter timestamp to jump to:",
+		TimestampNotFound:     "Timestamp not found in logs",
+		LogsCopied:            "Visible logs copied to clipboard",
+		ToggleFollow:          "toggle log following",
+		CopyVisibleLogs:       "copy visible logs",
+		JumpToTimestamp:       "jump to timestamp",
+		HighlightKeyword:      "highlight keyword",
 	}
 }

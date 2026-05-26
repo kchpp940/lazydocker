@@ -33,7 +33,7 @@ func ParseFilter(input string) ParsedFilter {
 	var conditions []FilterCondition
 	var freeTextParts []string
 
-	conditionPattern := regexp.MustCompile(`^(\w+)(>=|<=|>|<|=|~|:)(.*)$`)
+	conditionPattern := regexp.MustCompile(`^(\w+)(>=|<=|>|<|=|~)(.*)$`)
 
 	tokens := tokenizeFilter(input)
 
@@ -90,50 +90,6 @@ func tokenizeFilter(input string) []string {
 	}
 
 	return tokens
-}
-
-func (pf ParsedFilter) HasCondition(fieldName string) bool {
-	for _, cond := range pf.Conditions {
-		if strings.EqualFold(cond.Key, fieldName) {
-			return true
-		}
-	}
-	return false
-}
-
-// GetConditionKeys returns all unique condition keys (field names) in the filter
-func (pf ParsedFilter) GetConditionKeys() []string {
-	seen := make(map[string]bool)
-	var keys []string
-	for _, cond := range pf.Conditions {
-		key := strings.ToLower(cond.Key)
-		if !seen[key] {
-			seen[key] = true
-			keys = append(keys, key)
-		}
-	}
-	return keys
-}
-
-// ValidateFields checks if all condition fields are in the supported fields list.
-// Returns a list of unsupported field names.
-func (pf ParsedFilter) ValidateFields(supportedFields []string) []string {
-	if len(supportedFields) == 0 {
-		return nil
-	}
-
-	supported := make(map[string]bool)
-	for _, f := range supportedFields {
-		supported[strings.ToLower(f)] = true
-	}
-
-	var unsupported []string
-	for _, key := range pf.GetConditionKeys() {
-		if !supported[key] {
-			unsupported = append(unsupported, key)
-		}
-	}
-	return unsupported
 }
 
 func (pf ParsedFilter) MatchString(value string) bool {
@@ -241,7 +197,7 @@ func matchCondition(cond FilterCondition, value string) bool {
 	switch cond.Operator {
 	case OpEquals:
 		return strings.EqualFold(value, cond.Value)
-	case OpContains, ":":
+	case OpContains:
 		return strings.Contains(strings.ToLower(value), strings.ToLower(cond.Value))
 	default:
 		return strings.Contains(strings.ToLower(value), strings.ToLower(cond.Value))
@@ -250,7 +206,7 @@ func matchCondition(cond FilterCondition, value string) bool {
 
 func compareInt(op FilterOperator, a, b int) bool {
 	switch op {
-	case OpEquals, ":":
+	case OpEquals:
 		return a == b
 	case OpGreater:
 		return a > b
@@ -267,7 +223,7 @@ func compareInt(op FilterOperator, a, b int) bool {
 
 func compareTime(op FilterOperator, a, b time.Time) bool {
 	switch op {
-	case OpEquals, ":":
+	case OpEquals:
 		return a.Equal(b)
 	case OpGreater:
 		return a.After(b)

@@ -67,6 +67,18 @@ type mainPanelState struct {
 	ObjectKey string
 }
 
+type logViewState struct {
+	HighlightKeyword string
+	FollowEnabled    bool
+}
+
+func newLogViewState() *logViewState {
+	return &logViewState{
+		HighlightKeyword: "",
+		FollowEnabled:    true,
+	}
+}
+
 type panelStates struct {
 	Main *mainPanelState
 }
@@ -87,6 +99,9 @@ type guiState struct {
 	// Maintains the state of manual filtering i.e. typing in a substring
 	// to filter on in the current panel.
 	Filter filterState
+
+	// Maintains per-context log view states (pause, highlight keyword, etc.)
+	LogViewStates map[string]*logViewState
 }
 
 type filterState struct {
@@ -95,18 +110,8 @@ type filterState struct {
 	active bool
 	// The panel that we're filtering.
 	panel panels.ISideListPanel
-	// The filter string currently being typed (pending, not yet committed)
-	pendingNeedle string
-	// The parsed filter conditions for the pending input
-	pendingParsedFilter panels.ParsedFilter
-	// List of unsupported field names detected in the pending input
-	unsupportedFields []string
-	// The filter string that has been committed and applied
-	committedNeedle string
-	// The parsed filter conditions that have been committed and applied
-	committedParsedFilter panels.ParsedFilter
-	// If true, the filter will be applied to all panels that support it
-	global bool
+	// The string that we're filtering on
+	needle string
 }
 
 // screen sizing determines how much space your selected window takes up (window
@@ -147,6 +152,7 @@ func NewGui(log *logrus.Entry, dockerCommand *commands.DockerCommand, oSCommand 
 
 		ShowExitedContainers: true,
 		ScreenMode:           getScreenMode(config),
+		LogViewStates:        make(map[string]*logViewState),
 	}
 
 	gui := &Gui{
@@ -521,4 +527,51 @@ func (gui *Gui) SetupFakeGui() {
 	}
 
 	gui.setPanels()
+}
+
+func (gui *Gui) getCurrentLogViewState() *logViewState {
+	key := gui.State.Panels.Main.ObjectKey
+	if key == "" {
+		return nil
+	}
+
+	state, exists := gui.State.LogViewStates[key]
+	if !exists {
+		state = newLogViewState()
+		gui.State.LogViewStates[key] = state
+	}
+	return state
+}
+
+func (gui *Gui) setLogViewFollow(enabled bool) {
+	state := gui.getCurrentLogViewState()
+	if state == nil {
+		return
+	}
+	state.FollowEnabled = enabled
+	gui.Views.Main.Autoscroll = enabled
+}
+
+func (gui *Gui) getLogViewFollow() bool {
+	state := gui.getCurrentLogViewState()
+	if state == nil {
+		return true
+	}
+	return state.FollowEnabled
+}
+
+func (gui *Gui) setLogViewHighlightKeyword(keyword string) {
+	state := gui.getCurrentLogViewState()
+	if state == nil {
+		return
+	}
+	state.HighlightKeyword = keyword
+}
+
+func (gui *Gui) getLogViewHighlightKeyword() string {
+	state := gui.getCurrentLogViewState()
+	if state == nil {
+		return ""
+	}
+	return state.HighlightKeyword
 }

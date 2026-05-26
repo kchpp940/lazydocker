@@ -373,3 +373,26 @@ func (c *OSCommand) Kill(cmd *exec.Cmd) error {
 func (c *OSCommand) PrepareForChildren(cmd *exec.Cmd) {
 	kill.PrepareForChildren(cmd)
 }
+
+// CopyToClipboard copies text to the system clipboard
+func (c *OSCommand) CopyToClipboard(text string) error {
+	var cmd *exec.Cmd
+
+	switch c.Platform.os {
+	case "darwin":
+		cmd = c.NewCmd("pbcopy")
+	case "linux":
+		if c.getenv("WAYLAND_DISPLAY") != "" {
+			cmd = c.NewCmd("wl-copy")
+		} else {
+			cmd = c.NewCmd("xclip", "-selection", "clipboard")
+		}
+	case "windows":
+		cmd = c.NewCmd("clip")
+	default:
+		return errors.New("unsupported platform for clipboard")
+	}
+
+	cmd.Stdin = strings.NewReader(text)
+	return cmd.Run()
+}

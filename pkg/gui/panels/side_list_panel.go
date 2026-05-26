@@ -44,17 +44,6 @@ type SideListPanel[T comparable] struct {
 	Filter func(T) bool
 	Sort   func(a, b T) bool
 
-	// AdvancedFilter is used for advanced filtering with parsed filter conditions.
-	// If set, it will be used instead of simple substring matching.
-	AdvancedFilter func(T, ParsedFilter) bool
-
-	// SupportedFields is the list of field names supported by this panel for filtering.
-	// If nil or empty, all fields are considered supported.
-	SupportedFields []string
-
-	// ParsedFilter holds the parsed filter conditions for advanced filtering
-	ParsedFilter ParsedFilter
-
 	// a callback to invoke when the item is clicked
 	OnClick func(T) error
 
@@ -89,6 +78,8 @@ type IGui interface {
 	Update(func() error)
 
 	QueueTask(f func(ctx context.Context)) error
+
+	RestoreLogViewState()
 }
 
 func (self *SideListPanel[T]) HandleClick() error {
@@ -145,17 +136,22 @@ func (self *SideListPanel[T]) renderContext(item T) error {
 	}
 
 	key := self.ContextState.GetCurrentContextKey(item)
-	if !self.Gui.ShouldRefresh(key) {
-		return nil
+	needsRefresh := self.Gui.ShouldRefresh(key)
+
+	if needsRefresh {
+		mainView := self.Gui.GetMainView()
+		mainView.Tabs = self.ContextState.GetMainTabTitles()
+		mainView.TabIndex = self.ContextState.mainTabIdx
+
+		task := self.ContextState.GetCurrentMainTab().Render(item)
+
+		if err := self.Gui.QueueTask(task); err != nil {
+			return err
+		}
 	}
 
-	mainView := self.Gui.GetMainView()
-	mainView.Tabs = self.ContextState.GetMainTabTitles()
-	mainView.TabIndex = self.ContextState.mainTabIdx
-
-	task := self.ContextState.GetCurrentMainTab().Render(item)
-
-	return self.Gui.QueueTask(task)
+	self.Gui.RestoreLogViewState()
+	return nil
 }
 
 func (self *SideListPanel[T]) GetSelectedItem() (T, error) {
@@ -213,7 +209,6 @@ func (self *SideListPanel[T]) SetItems(items []T) {
 
 func (self *SideListPanel[T]) FilterAndSort() {
 	filterString := self.Gui.FilterString(self.View)
-	hasAdvancedFilter := self.AdvancedFilter != nil && (self.ParsedFilter.FreeText != "" || len(self.ParsedFilter.Conditions) > 0)
 
 	self.List.Filter(func(item T, index int) bool {
 		if self.Filter != nil && !self.Filter(item) {
@@ -228,11 +223,7 @@ func (self *SideListPanel[T]) FilterAndSort() {
 			return false
 		}
 
-		if hasAdvancedFilter {
-			if !self.AdvancedFilter(item, self.ParsedFilter) {
-				return false
-			}
-		} else if filterString != "" {
+		if filterString != "" {
 			return lo.SomeBy(self.GetTableCells(item), func(searchString string) bool {
 				return strings.Contains(searchString, filterString)
 			})

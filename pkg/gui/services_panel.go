@@ -53,7 +53,14 @@ func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
 				if service.Container == nil {
 					return "services-" + service.ID
 				}
-				return "services-" + service.ID + "-" + service.Container.ID + "-" + service.Container.Container.State
+				// Use StartedAt from docker inspect if available — it only changes
+				// on actual container restart, unlike Status which ticks over time.
+				// Fall back to State if inspect data hasn't loaded yet.
+				c := service.Container
+				if c.DetailsLoaded() && c.Details.State != nil && c.Details.State.StartedAt != "" {
+					return "services-" + service.ID + "-" + c.ID + "-" + c.Details.State.StartedAt
+				}
+				return "services-" + service.ID + "-" + c.ID + "-" + string(c.Container.State)
 			},
 		},
 		ListPanel: panels.ListPanel[*commands.Service]{
@@ -88,10 +95,6 @@ func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
 		},
 		GetTableCells: func(service *commands.Service) []string {
 			return presentation.GetServiceDisplayStrings(&gui.Config.UserConfig.Gui, service)
-		},
-		AdvancedFilter: ServiceMatchesFilter,
-		SupportedFields: []string{
-			"status", "state", "name", "project",
 		},
 		Hide: func() bool {
 			return !gui.DockerCommand.IsProjectScoped()

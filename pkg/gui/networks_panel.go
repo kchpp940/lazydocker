@@ -43,11 +43,7 @@ func (gui *Gui) getNetworksPanel() *panels.SideListPanel[*commands.Network] {
 		Sort: func(a *commands.Network, b *commands.Network) bool {
 			return a.Name < b.Name
 		},
-		GetTableCells:  presentation.GetNetworkDisplayStrings,
-		AdvancedFilter: NetworkMatchesFilter,
-		SupportedFields: []string{
-			"name", "driver", "scope", "label", "id",
-		},
+		GetTableCells: presentation.GetNetworkDisplayStrings,
 	}
 }
 

@@ -132,5 +132,18 @@ func chineseSet() TranslationSet {
 		LcNextScreenMode: "下一个屏幕模式（正常/半屏/全屏）",
 		LcPrevScreenMode: "上一个屏幕模式",
 		FilterPrompt:     "筛选",
+
+		Following:             "跟踪中",
+		Paused:                "已暂停",
+		Highlight:             "高亮",
+		EnterHighlightKeyword: "输入要高亮的关键词:",
+		ClearHighlight:        "清除高亮",
+		EnterTimestamp:        "输入要跳转到的时间戳:",
+		TimestampNotFound:     "在日志中未找到该时间戳",
+		LogsCopied:            "可见日志已复制到剪贴板",
+		ToggleFollow:          "切换日志跟踪",
+		CopyVisibleLogs:       "复制可见日志",
+		JumpToTimestamp:       "按时间戳跳转",
+		HighlightKeyword:      "高亮关键词",
 	}
 }

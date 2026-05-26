@@ -45,7 +45,6 @@ func (m *statusManager) getStatusString() string {
 	if topStatus.statusType == "waiting" {
 		return topStatus.name + " " + utils.Loader()
 	}
-	// For filter-warning and other status types, just show the name without loader
 	return topStatus.name
 }
 
