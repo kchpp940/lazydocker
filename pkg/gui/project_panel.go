@@ -53,9 +53,24 @@ func (gui *Gui) getProjectPanel() *panels.SideListPanel[*commands.Project] {
 			return a.Name < b.Name
 		},
 		GetTableCells: presentation.GetProjectDisplayStrings,
+		GetItemName: func(project *commands.Project) string {
+			return project.Name
+		},
 		OnSelect: func(project *commands.Project) error {
-			// When a different project is selected, re-filter services and
-			// containers to show only those belonging to the selected project.
+			// Save the current project's workspace state before switching
+			_ = gui.SaveWorkspaceState()
+
+			// Update the tracked project name
+			gui.currentProjectName = project.Name
+
+			// Clear panel filters from the old project
+			gui.PanelFilters = make(map[string]string)
+
+			// Restore the new project's workspace state
+			_ = gui.RestoreWorkspaceState()
+
+			// Re-filter services and containers to show only those
+			// belonging to the selected project.
 			return gui.renderContainersAndServices()
 		},
 		Hide: func() bool {

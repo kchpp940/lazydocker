@@ -44,6 +44,9 @@ func (gui *Gui) getNetworksPanel() *panels.SideListPanel[*commands.Network] {
 			return a.Name < b.Name
 		},
 		GetTableCells: presentation.GetNetworkDisplayStrings,
+		GetItemName: func(network *commands.Network) string {
+			return network.Name
+		},
 	}
 }
 
@@ -150,19 +153,18 @@ func (gui *Gui) handlePruneNetworks() error {
 }
 
 func (gui *Gui) handleNetworksCustomCommand(g *gocui.Gui, v *gocui.View) error {
-	customCommands := gui.Config.UserConfig.CustomCommands.Networks
-
-	buildCommandObject := func() commands.CommandObject {
-		network, err := gui.Panels.Networks.GetSelectedItem()
-		if err != nil {
-			return gui.DockerCommand.NewCommandObject(commands.CommandObject{})
-		}
-		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
-			Network: network,
-		})
+	network, err := gui.Panels.Networks.GetSelectedItem()
+	if err != nil {
+		return nil
 	}
 
-	return gui.createCustomCommandMenu(customCommands, buildCommandObject)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
+		Network: network,
+	})
+
+	customCommands := gui.Config.UserConfig.CustomCommands.Networks
+
+	return gui.createCustomCommandMenu(customCommands, commandObject)
 }
 
 func (gui *Gui) handleNetworksBulkCommand(g *gocui.Gui, v *gocui.View) error {
@@ -174,20 +176,7 @@ func (gui *Gui) handleNetworksBulkCommand(g *gocui.Gui, v *gocui.View) error {
 	}
 
 	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Networks...)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
 
-	buildCommandObject := func() commands.CommandObject {
-		networks := gui.Panels.Networks.List.GetAllItems()
-		var net *commands.Network
-		if len(networks) > 0 {
-			net = networks[0]
-		}
-		project, _ := gui.Panels.Projects.GetSelectedItem()
-		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
-			Network:  net,
-			Networks: networks,
-			Project:  project,
-		})
-	}
-
-	return gui.createBulkCommandMenu(bulkCommands, buildCommandObject)
+	return gui.createBulkCommandMenu(bulkCommands, commandObject)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/docker/docker/api/types/events"
@@ -45,6 +46,18 @@ type Gui struct {
 	Mutexes
 
 	Panels Panels
+
+	// PanelFilters stores the active filter string for each side panel,
+	// keyed by view name (e.g. "services", "containers").
+	// Used for per-project workspace state persistence.
+	PanelFilters map[string]string
+
+	// workspaceOnce ensures RestoreWorkspaceState runs at most once per session.
+	workspaceOnce sync.Once
+
+	// currentProjectName tracks the currently viewed docker-compose project
+	// for workspace state persistence. Falls back to LocalProjectName.
+	currentProjectName string
 }
 
 type Panels struct {
@@ -149,6 +162,7 @@ func NewGui(log *logrus.Entry, dockerCommand *commands.DockerCommand, oSCommand 
 		statusManager: &statusManager{},
 		taskManager:   tasks.NewTaskManager(log, tr),
 		ErrorChan:     errorChan,
+		PanelFilters:  make(map[string]string),
 	}
 
 	deadlock.Opts.Disable = !gui.Config.Debug
@@ -273,7 +287,9 @@ func (gui *Gui) Run() error {
 	}()
 
 	err = g.MainLoop()
+
 	if err == gocui.ErrQuit {
+		_ = gui.SaveWorkspaceState()
 		return nil
 	}
 	return err

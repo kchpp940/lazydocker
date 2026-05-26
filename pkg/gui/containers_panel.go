@@ -119,6 +119,9 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 		GetTableCells: func(container *commands.Container) []string {
 			return presentation.GetContainerDisplayStrings(&gui.Config.UserConfig.Gui, container)
 		},
+		GetItemName: func(container *commands.Container) string {
+			return container.Name
+		},
 	}
 }
 
@@ -284,6 +287,10 @@ func (gui *Gui) refreshContainersAndServices() error {
 
 	gui.Panels.Services.SetItems(services)
 	gui.Panels.Containers.SetItems(containers)
+
+	gui.workspaceOnce.Do(func() {
+		_ = gui.RestoreWorkspaceState()
+	})
 
 	// see if our selected service has moved
 	if isServiceSelected {
@@ -475,19 +482,18 @@ func (gui *Gui) containerExecShell(container *commands.Container) error {
 }
 
 func (gui *Gui) handleContainersCustomCommand(g *gocui.Gui, v *gocui.View) error {
-	customCommands := gui.Config.UserConfig.CustomCommands.Containers
-
-	buildCommandObject := func() commands.CommandObject {
-		ctr, err := gui.Panels.Containers.GetSelectedItem()
-		if err != nil {
-			return gui.DockerCommand.NewCommandObject(commands.CommandObject{})
-		}
-		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
-			Container: ctr,
-		})
+	ctr, err := gui.Panels.Containers.GetSelectedItem()
+	if err != nil {
+		return nil
 	}
 
-	return gui.createCustomCommandMenu(customCommands, buildCommandObject)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
+		Container: ctr,
+	})
+
+	customCommands := gui.Config.UserConfig.CustomCommands.Containers
+
+	return gui.createCustomCommandMenu(customCommands, commandObject)
 }
 
 func (gui *Gui) handleStopContainers() error {
@@ -535,22 +541,9 @@ func (gui *Gui) handleContainersBulkCommand(g *gocui.Gui, v *gocui.View) error {
 	}
 
 	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Containers...)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
 
-	buildCommandObject := func() commands.CommandObject {
-		containers := gui.Panels.Containers.List.GetAllItems()
-		var ctr *commands.Container
-		if len(containers) > 0 {
-			ctr = containers[0]
-		}
-		project, _ := gui.Panels.Projects.GetSelectedItem()
-		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
-			Container:  ctr,
-			Containers: containers,
-			Project:    project,
-		})
-	}
-
-	return gui.createBulkCommandMenu(bulkCommands, buildCommandObject)
+	return gui.createBulkCommandMenu(bulkCommands, commandObject)
 }
 
 // Open first port in browser

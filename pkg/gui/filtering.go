@@ -19,6 +19,13 @@ func (gui *Gui) handleOpenFilter() error {
 	gui.State.Filter.active = true
 	gui.State.Filter.panel = panel
 
+	viewName := panel.GetView().Name()
+	if savedFilter, exists := gui.PanelFilters[viewName]; exists && savedFilter != "" {
+		gui.Views.Filter.ClearTextArea()
+		gui.Views.Filter.TextArea.TypeString(savedFilter)
+		gui.State.Filter.needle = savedFilter
+	}
+
 	return gui.switchFocus(gui.Views.Filter)
 }
 
@@ -59,6 +66,8 @@ func (gui *Gui) clearFilter() error {
 		return nil
 	}
 
+	delete(gui.PanelFilters, panel.GetView().Name())
+
 	gui.ResetOrigin(panel.GetView())
 
 	return panel.RerenderList()
@@ -70,6 +79,8 @@ func (gui *Gui) commitFilter() error {
 		if err := gui.clearFilter(); err != nil {
 			return err
 		}
+	} else if gui.State.Filter.panel != nil {
+		gui.PanelFilters[gui.State.Filter.panel.GetView().Name()] = gui.State.Filter.needle
 	}
 
 	return gui.returnFocus()

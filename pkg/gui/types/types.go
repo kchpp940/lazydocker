@@ -10,9 +10,4 @@ type MenuItem struct {
 
 	// Only applies when Label is used
 	OpensMenu bool
-
-	// GetLabelColumns, when set, is called every time the menu item is rendered
-	// to get fresh label columns. This allows dynamic command display text
-	// that reflects the current selection state.
-	GetLabelColumns func() []string
 }

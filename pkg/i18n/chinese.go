@@ -111,7 +111,6 @@ func chineseSet() TranslationSet {
 		NoVolumes:    "没有卷",
 		NoNetworks:   "没有网络",
 		NoServices:   "没有服务",
-		CommandNotAvailableForThisService: "该命令不适用于当前选中的服务",
 
 		ConfirmQuit:                "您确定要退出吗？",
 		ConfirmUpProject:           "您确定要“up”的docker compose项目吗？",

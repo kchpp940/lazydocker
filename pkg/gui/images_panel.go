@@ -62,6 +62,9 @@ func (gui *Gui) getImagesPanel() *panels.SideListPanel[*commands.Image] {
 			return a.ID < b.ID
 		},
 		GetTableCells: presentation.GetImageDisplayStrings,
+		GetItemName: func(image *commands.Image) string {
+			return image.Name
+		},
 	}
 }
 
@@ -112,11 +115,14 @@ func (gui *Gui) refreshStateImages() error {
 }
 
 func (gui *Gui) FilterString(view *gocui.View) string {
-	if gui.State.Filter.panel != nil && gui.State.Filter.panel.GetView() != view {
+	if gui.State.Filter.panel != nil {
+		if gui.State.Filter.panel.GetView() == view {
+			return gui.State.Filter.needle
+		}
 		return ""
 	}
 
-	return gui.State.Filter.needle
+	return gui.PanelFilters[view.Name()]
 }
 
 func (gui *Gui) handleImagesRemoveMenu(g *gocui.Gui, v *gocui.View) error {
@@ -192,19 +198,18 @@ func (gui *Gui) handlePruneImages() error {
 }
 
 func (gui *Gui) handleImagesCustomCommand(g *gocui.Gui, v *gocui.View) error {
-	customCommands := gui.Config.UserConfig.CustomCommands.Images
-
-	buildCommandObject := func() commands.CommandObject {
-		img, err := gui.Panels.Images.GetSelectedItem()
-		if err != nil {
-			return gui.DockerCommand.NewCommandObject(commands.CommandObject{})
-		}
-		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
-			Image: img,
-		})
+	img, err := gui.Panels.Images.GetSelectedItem()
+	if err != nil {
+		return nil
 	}
 
-	return gui.createCustomCommandMenu(customCommands, buildCommandObject)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
+		Image: img,
+	})
+
+	customCommands := gui.Config.UserConfig.CustomCommands.Images
+
+	return gui.createCustomCommandMenu(customCommands, commandObject)
 }
 
 func (gui *Gui) handleImagesBulkCommand(g *gocui.Gui, v *gocui.View) error {
@@ -216,20 +221,7 @@ func (gui *Gui) handleImagesBulkCommand(g *gocui.Gui, v *gocui.View) error {
 	}
 
 	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Images...)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
 
-	buildCommandObject := func() commands.CommandObject {
-		images := gui.Panels.Images.List.GetAllItems()
-		var img *commands.Image
-		if len(images) > 0 {
-			img = images[0]
-		}
-		project, _ := gui.Panels.Projects.GetSelectedItem()
-		return gui.DockerCommand.NewCommandObject(commands.CommandObject{
-			Image:   img,
-			Images:  images,
-			Project: project,
-		})
-	}
-
-	return gui.createBulkCommandMenu(bulkCommands, buildCommandObject)
+	return gui.createBulkCommandMenu(bulkCommands, commandObject)
 }

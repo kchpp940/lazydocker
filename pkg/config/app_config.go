@@ -479,16 +479,17 @@ func GetDefaultConfig() UserConfig {
 
 // AppConfig contains the base configuration fields required for lazydocker.
 type AppConfig struct {
-	Debug       bool   `long:"debug" env:"DEBUG" default:"false"`
-	Version     string `long:"version" env:"VERSION" default:"unversioned"`
-	Commit      string `long:"commit" env:"COMMIT"`
-	BuildDate   string `long:"build-date" env:"BUILD_DATE"`
-	Name        string `long:"name" env:"NAME" default:"lazydocker"`
-	BuildSource string `long:"build-source" env:"BUILD_SOURCE" default:""`
-	UserConfig  *UserConfig
-	ConfigDir   string
-	ProjectDir  string
-	ProjectName string
+	Debug        bool   `long:"debug" env:"DEBUG" default:"false"`
+	Version      string `long:"version" env:"VERSION" default:"unversioned"`
+	Commit       string `long:"commit" env:"COMMIT"`
+	BuildDate    string `long:"build-date" env:"BUILD_DATE"`
+	Name         string `long:"name" env:"NAME" default:"lazydocker"`
+	BuildSource  string `long:"build-source" env:"BUILD_SOURCE" default:""`
+	UserConfig   *UserConfig
+	ConfigDir    string
+	ProjectDir   string
+	ProjectName  string
+	ComposeFiles []string
 }
 
 // NewAppConfig makes a new app config
@@ -509,16 +510,17 @@ func NewAppConfig(name, version, commit, date string, buildSource string, debugg
 	}
 
 	appConfig := &AppConfig{
-		Name:        name,
-		Version:     version,
-		Commit:      commit,
-		BuildDate:   date,
-		Debug:       debuggingFlag || os.Getenv("DEBUG") == "TRUE",
-		BuildSource: buildSource,
-		UserConfig:  userConfig,
-		ConfigDir:   configDir,
-		ProjectDir:  projectDir,
-		ProjectName: projectName,
+		Name:         name,
+		Version:      version,
+		Commit:       commit,
+		BuildDate:    date,
+		Debug:        debuggingFlag || os.Getenv("DEBUG") == "TRUE",
+		BuildSource:  buildSource,
+		UserConfig:   userConfig,
+		ConfigDir:    configDir,
+		ProjectDir:   projectDir,
+		ProjectName:  projectName,
+		ComposeFiles: composeFiles,
 	}
 
 	return appConfig, nil
