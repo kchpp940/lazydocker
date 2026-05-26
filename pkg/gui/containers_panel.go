@@ -119,8 +119,10 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 		GetTableCells: func(container *commands.Container) []string {
 			return presentation.GetContainerDisplayStrings(&gui.Config.UserConfig.Gui, container)
 		},
-		GetItemName: func(container *commands.Container) string {
-			return container.Name
+		AdvancedFilter: ContainerMatchesFilter,
+		SupportedFields: []string{
+			"status", "state", "name", "project", "service",
+			"image", "port", "label", "created",
 		},
 	}
 }
@@ -287,10 +289,6 @@ func (gui *Gui) refreshContainersAndServices() error {
 
 	gui.Panels.Services.SetItems(services)
 	gui.Panels.Containers.SetItems(containers)
-
-	gui.workspaceOnce.Do(func() {
-		_ = gui.RestoreWorkspaceState()
-	})
 
 	// see if our selected service has moved
 	if isServiceSelected {

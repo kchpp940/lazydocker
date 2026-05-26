@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/docker/docker/api/types/events"
@@ -46,18 +45,6 @@ type Gui struct {
 	Mutexes
 
 	Panels Panels
-
-	// PanelFilters stores the active filter string for each side panel,
-	// keyed by view name (e.g. "services", "containers").
-	// Used for per-project workspace state persistence.
-	PanelFilters map[string]string
-
-	// workspaceOnce ensures RestoreWorkspaceState runs at most once per session.
-	workspaceOnce sync.Once
-
-	// currentProjectName tracks the currently viewed docker-compose project
-	// for workspace state persistence. Falls back to LocalProjectName.
-	currentProjectName string
 }
 
 type Panels struct {
@@ -108,8 +95,18 @@ type filterState struct {
 	active bool
 	// The panel that we're filtering.
 	panel panels.ISideListPanel
-	// The string that we're filtering on
-	needle string
+	// The filter string currently being typed (pending, not yet committed)
+	pendingNeedle string
+	// The parsed filter conditions for the pending input
+	pendingParsedFilter panels.ParsedFilter
+	// List of unsupported field names detected in the pending input
+	unsupportedFields []string
+	// The filter string that has been committed and applied
+	committedNeedle string
+	// The parsed filter conditions that have been committed and applied
+	committedParsedFilter panels.ParsedFilter
+	// If true, the filter will be applied to all panels that support it
+	global bool
 }
 
 // screen sizing determines how much space your selected window takes up (window
@@ -162,7 +159,6 @@ func NewGui(log *logrus.Entry, dockerCommand *commands.DockerCommand, oSCommand 
 		statusManager: &statusManager{},
 		taskManager:   tasks.NewTaskManager(log, tr),
 		ErrorChan:     errorChan,
-		PanelFilters:  make(map[string]string),
 	}
 
 	deadlock.Opts.Disable = !gui.Config.Debug
@@ -287,9 +283,7 @@ func (gui *Gui) Run() error {
 	}()
 
 	err = g.MainLoop()
-
 	if err == gocui.ErrQuit {
-		_ = gui.SaveWorkspaceState()
 		return nil
 	}
 	return err

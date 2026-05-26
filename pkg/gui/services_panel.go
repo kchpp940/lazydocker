@@ -89,8 +89,9 @@ func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
 		GetTableCells: func(service *commands.Service) []string {
 			return presentation.GetServiceDisplayStrings(&gui.Config.UserConfig.Gui, service)
 		},
-		GetItemName: func(service *commands.Service) string {
-			return service.Name
+		AdvancedFilter: ServiceMatchesFilter,
+		SupportedFields: []string{
+			"status", "state", "name", "project",
 		},
 		Hide: func() bool {
 			return !gui.DockerCommand.IsProjectScoped()

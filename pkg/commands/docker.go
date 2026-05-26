@@ -43,11 +43,9 @@ type DockerCommand struct {
 	InDockerComposeProject bool
 	// LocalProjectName is the compose project name for the directory where lazydocker was launched.
 	LocalProjectName string
-	// DockerContextName is the name of the current Docker context.
-	DockerContextName string
-	ErrorChan         chan error
-	ContainerMutex    deadlock.Mutex
-	ServiceMutex      deadlock.Mutex
+	ErrorChan        chan error
+	ContainerMutex   deadlock.Mutex
+	ServiceMutex     deadlock.Mutex
 
 	Closers []io.Closer
 }
@@ -140,7 +138,6 @@ func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.Translat
 		Client:                 cli,
 		ErrorChan:              errorChan,
 		InDockerComposeProject: true,
-		DockerContextName:      currentDockerContextName(),
 		Closers:                []io.Closer{tunnelCloser},
 	}
 
@@ -524,23 +521,6 @@ func (c *DockerCommand) DockerComposeConfigForProject(project *Project) string {
 		output = err.Error()
 	}
 	return output
-}
-
-// currentDockerContextName returns the name of the current Docker context.
-// It checks the DOCKER_CONTEXT environment variable first, then falls back to
-// the Docker CLI config file. Returns "default" if not set.
-func currentDockerContextName() string {
-	if ctx := os.Getenv("DOCKER_CONTEXT"); ctx != "" {
-		return ctx
-	}
-	cf, err := cliconfig.Load(cliconfig.Dir())
-	if err != nil {
-		return "default"
-	}
-	if cf.CurrentContext != "" {
-		return cf.CurrentContext
-	}
-	return "default"
 }
 
 // determineDockerHost tries to the determine the docker host that we should connect to

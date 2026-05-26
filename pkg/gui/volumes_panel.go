@@ -49,9 +49,10 @@ func (gui *Gui) getVolumesPanel() *panels.SideListPanel[*commands.Volume] {
 			}
 			return a.Name < b.Name
 		},
-		GetTableCells: presentation.GetVolumeDisplayStrings,
-		GetItemName: func(volume *commands.Volume) string {
-			return volume.Name
+		GetTableCells:   presentation.GetVolumeDisplayStrings,
+		AdvancedFilter: VolumeMatchesFilter,
+		SupportedFields: []string{
+			"name", "driver", "scope", "label", "created",
 		},
 	}
 }

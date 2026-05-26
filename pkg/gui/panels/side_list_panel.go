@@ -14,7 +14,6 @@ import (
 
 type ISideListPanel interface {
 	SetMainTabIndex(int)
-	GetMainTabIndex() int
 	HandleSelect() error
 	GetView() *gocui.View
 	Refocus()
@@ -26,12 +25,6 @@ type ISideListPanel interface {
 	HandleClick() error
 	HandlePrevMainTab() error
 	HandleNextMainTab() error
-	GetSelectedItemName() string
-	SetSelectedItemByName(name string) bool
-	GetSortKey() string
-	SetSortKey(key string)
-	GetSortDirection() string
-	SetSortDirection(direction string)
 }
 
 // list panel at the side of the screen that renders content to the main panel
@@ -51,17 +44,16 @@ type SideListPanel[T comparable] struct {
 	Filter func(T) bool
 	Sort   func(a, b T) bool
 
-	// SortFunctions maps sort keys to comparator functions, allowing multiple
-	// sort modes per panel. The key "default" is always available and maps to
-	// the Sort field above.
-	SortFunctions map[string]func(a, b T) bool
+	// AdvancedFilter is used for advanced filtering with parsed filter conditions.
+	// If set, it will be used instead of simple substring matching.
+	AdvancedFilter func(T, ParsedFilter) bool
 
-	// CurrentSortKey identifies which sort function is active.
-	// Defaults to "default".
-	CurrentSortKey string
+	// SupportedFields is the list of field names supported by this panel for filtering.
+	// If nil or empty, all fields are considered supported.
+	SupportedFields []string
 
-	// CurrentSortDirection is "asc" (default) or "desc".
-	CurrentSortDirection string
+	// ParsedFilter holds the parsed filter conditions for advanced filtering
+	ParsedFilter ParsedFilter
 
 	// a callback to invoke when the item is clicked
 	OnClick func(T) error
@@ -72,9 +64,6 @@ type SideListPanel[T comparable] struct {
 	// returns the cells that we render to the view in a table format. The cells will
 	// be rendered with padding.
 	GetTableCells func(T) []string
-
-	// returns a stable identifier for the item, used for workspace state persistence.
-	GetItemName func(T) string
 
 	// function to be called after re-rendering list. Can be nil
 	OnRerender func() error
@@ -224,6 +213,7 @@ func (self *SideListPanel[T]) SetItems(items []T) {
 
 func (self *SideListPanel[T]) FilterAndSort() {
 	filterString := self.Gui.FilterString(self.View)
+	hasAdvancedFilter := self.AdvancedFilter != nil && (self.ParsedFilter.FreeText != "" || len(self.ParsedFilter.Conditions) > 0)
 
 	self.List.Filter(func(item T, index int) bool {
 		if self.Filter != nil && !self.Filter(item) {
@@ -238,7 +228,11 @@ func (self *SideListPanel[T]) FilterAndSort() {
 			return false
 		}
 
-		if filterString != "" {
+		if hasAdvancedFilter {
+			if !self.AdvancedFilter(item, self.ParsedFilter) {
+				return false
+			}
+		} else if filterString != "" {
 			return lo.SomeBy(self.GetTableCells(item), func(searchString string) bool {
 				return strings.Contains(searchString, filterString)
 			})
@@ -247,7 +241,7 @@ func (self *SideListPanel[T]) FilterAndSort() {
 		return true
 	})
 
-	self.List.Sort(self.activeSortFunction())
+	self.List.Sort(self.Sort)
 
 	self.clampSelectedLineIdx()
 }
@@ -299,80 +293,4 @@ func (self *SideListPanel[T]) IsHidden() bool {
 	}
 
 	return self.Hide()
-}
-
-func (self *SideListPanel[T]) GetMainTabIndex() int {
-	if self.ContextState == nil {
-		return 0
-	}
-	return self.ContextState.mainTabIdx
-}
-
-func (self *SideListPanel[T]) GetSelectedItemName() string {
-	item, err := self.GetSelectedItem()
-	if err != nil {
-		return ""
-	}
-	if self.GetItemName != nil {
-		return self.GetItemName(item)
-	}
-	return ""
-}
-
-func (self *SideListPanel[T]) SetSelectedItemByName(name string) bool {
-	if name == "" {
-		return false
-	}
-	items := self.List.GetItems()
-	for i, item := range items {
-		if self.GetItemName != nil && self.GetItemName(item) == name {
-			self.SetSelectedLineIdx(i)
-			return true
-		}
-	}
-	return false
-}
-
-func (self *SideListPanel[T]) activeSortFunction() func(a, b T) bool {
-	sortKey := self.CurrentSortKey
-	if sortKey == "" {
-		sortKey = "default"
-	}
-
-	var fn func(a, b T) bool
-	if self.SortFunctions != nil {
-		if customFn, ok := self.SortFunctions[sortKey]; ok {
-			fn = customFn
-		}
-	}
-	if fn == nil {
-		fn = self.Sort
-	}
-
-	if self.CurrentSortDirection == "desc" && fn != nil {
-		return func(a, b T) bool { return !fn(a, b) }
-	}
-	return fn
-}
-
-func (self *SideListPanel[T]) GetSortKey() string {
-	if self.CurrentSortKey == "" {
-		return "default"
-	}
-	return self.CurrentSortKey
-}
-
-func (self *SideListPanel[T]) SetSortKey(key string) {
-	self.CurrentSortKey = key
-}
-
-func (self *SideListPanel[T]) GetSortDirection() string {
-	if self.CurrentSortDirection == "" {
-		return "asc"
-	}
-	return self.CurrentSortDirection
-}
-
-func (self *SideListPanel[T]) SetSortDirection(direction string) {
-	self.CurrentSortDirection = direction
 }
