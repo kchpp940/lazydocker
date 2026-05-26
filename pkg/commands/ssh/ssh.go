@@ -24,6 +24,8 @@ type SSHHandler struct {
 	dialContext func(ctx context.Context, network, addr string) (io.Closer, error)
 	startCmd    func(*exec.Cmd) error
 	tempDir     func(dir string, pattern string) (name string, err error)
+	getenv      func(key string) string
+	setenv      func(key, value string) error
 }
 
 func NewSSHHandler(oSCommand CmdKiller) *SSHHandler {
@@ -35,32 +37,36 @@ func NewSSHHandler(oSCommand CmdKiller) *SSHHandler {
 		},
 		startCmd: func(cmd *exec.Cmd) error { return cmd.Start() },
 		tempDir:  os.MkdirTemp,
+		getenv:   os.Getenv,
+		setenv:   os.Setenv,
 	}
 }
 
-// MaybeCreateSSHTunnel examines the provided dockerHost. If its scheme is
-// "ssh://", it opens an SSH-tunnelled local unix socket forwarding to the
-// remote Docker daemon. On success it returns a closer for the tunnel and
-// the local socket URL (e.g. "unix:///tmp/.../dockerhost.sock").
-//
-// If the host is not an ssh:// URL or on error, it returns a no-op closer
-// and the original host. It is the caller's responsibility to set the
-// effective host in the environment and to arrange for cleanup.
-func (self *SSHHandler) MaybeCreateSSHTunnel(dockerHost string) (io.Closer, string, error) {
+// HandleSSHDockerHost overrides the DOCKER_HOST environment variable
+// to point towards a local unix socket tunneled over SSH to the specified ssh host.
+func (self *SSHHandler) HandleSSHDockerHost() (io.Closer, error) {
+	const key = "DOCKER_HOST"
 	ctx := context.Background()
-	u, err := url.Parse(dockerHost)
+	u, err := url.Parse(self.getenv(key))
 	if err != nil {
-		return noopCloser{}, dockerHost, nil
+		// if no or an invalid docker host is specified, continue nominally
+		return noopCloser{}, nil
 	}
 
+	// if the docker host scheme is "ssh", forward the docker socket before creating the client
 	if u.Scheme == "ssh" {
 		tunnel, err := self.createDockerHostTunnel(ctx, u.Host)
 		if err != nil {
-			return noopCloser{}, dockerHost, fmt.Errorf("tunnel ssh docker host: %w", err)
+			return noopCloser{}, fmt.Errorf("tunnel ssh docker host: %w", err)
 		}
-		return tunnel, tunnel.socketPath, nil
+		err = self.setenv(key, tunnel.socketPath)
+		if err != nil {
+			return noopCloser{}, fmt.Errorf("override DOCKER_HOST to tunneled socket: %w", err)
+		}
+
+		return tunnel, nil
 	}
-	return noopCloser{}, dockerHost, nil
+	return noopCloser{}, nil
 }
 
 type noopCloser struct{}
@@ -91,16 +97,18 @@ func (self *SSHHandler) createDockerHostTunnel(ctx context.Context, remoteHost s
 		return nil, fmt.Errorf("tunnel docker host over ssh: %w", err)
 	}
 
+	// set a reasonable timeout, then wait for the socket to dial successfully
+	// before attempting to create a new docker client
 	const socketTunnelTimeout = 8 * time.Second
 	ctx, cancel := context.WithTimeout(ctx, socketTunnelTimeout)
 	defer cancel()
 
 	err = self.retrySocketDial(ctx, localSocket)
 	if err != nil {
-		_ = self.oSCommand.Kill(cmd)
 		return nil, fmt.Errorf("ssh tunneled socket never became available: %w", err)
 	}
 
+	// construct the new DOCKER_HOST url with the proper scheme
 	newDockerHostURL := url.URL{Scheme: "unix", Path: localSocket}
 	return &tunneledDockerHost{
 		socketPath: newDockerHostURL.String(),
@@ -109,6 +117,8 @@ func (self *SSHHandler) createDockerHostTunnel(ctx context.Context, remoteHost s
 	}, nil
 }
 
+// Attempt to dial the socket until it becomes available.
+// The retry loop will continue until the parent context is canceled.
 func (self *SSHHandler) retrySocketDial(ctx context.Context, socketPath string) error {
 	t := time.NewTicker(1 * time.Second)
 	defer t.Stop()
@@ -119,6 +129,7 @@ func (self *SSHHandler) retrySocketDial(ctx context.Context, socketPath string) 
 			return ctx.Err()
 		case <-t.C:
 		}
+		// attempt to dial the socket, exit on success
 		err := self.tryDial(ctx, socketPath)
 		if err != nil {
 			continue
@@ -127,6 +138,7 @@ func (self *SSHHandler) retrySocketDial(ctx context.Context, socketPath string) 
 	}
 }
 
+// Try to dial the specified unix socket, immediately close the connection if successfully created.
 func (self *SSHHandler) tryDial(ctx context.Context, socketPath string) error {
 	conn, err := self.dialContext(ctx, "unix", socketPath)
 	if err != nil {

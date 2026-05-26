@@ -50,7 +50,7 @@ func (s *Service) runCommand(templateCmdStr string) error {
 		templateCmdStr,
 		s.DockerCommand.NewCommandObject(CommandObject{Service: s}),
 	)
-	return s.DockerCommand.runCommand(command)
+	return s.OSCommand.RunCommand(command)
 }
 
 // Attach attaches to the service
@@ -66,7 +66,7 @@ func (s *Service) ViewLogs() (*exec.Cmd, error) {
 		s.DockerCommand.NewCommandObject(CommandObject{Service: s}),
 	)
 
-	cmd := s.DockerCommand.executableFromString(command)
+	cmd := s.OSCommand.ExecutableFromString(command)
 	s.OSCommand.PrepareForChildren(cmd)
 
 	return cmd, nil
@@ -80,5 +80,5 @@ func (s *Service) RenderTop(ctx context.Context) (string, error) {
 		s.DockerCommand.NewCommandObject(CommandObject{Service: s}),
 	)
 
-	return s.DockerCommand.runCommandWithOutputContext(ctx, command)
+	return s.OSCommand.RunCommandWithOutputContext(ctx, command)
 }

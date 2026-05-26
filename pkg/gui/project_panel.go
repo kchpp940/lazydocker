@@ -162,18 +162,23 @@ func (gui *Gui) renderAllLogs(project *commands.Project) tasks.TaskFunc {
 	return gui.NewTask(TaskOpts{
 		Autoscroll: true,
 		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-		Func: func(ctx context.Context) {
+		Func: func(ctx context.Context, gen int64) {
 			gui.clearMainView()
 
-			cmd := gui.DockerCommand.runCustomCommand(
+			cmd := gui.OSCommand.RunCustomCommand(
 				utils.ApplyTemplate(
 					gui.Config.UserConfig.CommandTemplates.AllLogs,
 					gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project}),
 				),
 			)
 
-			cmd.Stdout = gui.Views.Main
-			cmd.Stderr = gui.Views.Main
+			genWriter := &generationWriter{
+				gui:     gui,
+				writer:  gui.Views.Main,
+				baseGen: gen,
+			}
+			cmd.Stdout = genWriter
+			cmd.Stderr = genWriter
 
 			gui.OSCommand.PrepareForChildren(cmd)
 			_ = cmd.Start()

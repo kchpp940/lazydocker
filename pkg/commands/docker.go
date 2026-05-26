@@ -33,81 +33,6 @@ const (
 	dockerHostEnvKey = "DOCKER_HOST"
 )
 
-// DockerHostSession owns the complete lifecycle of the docker host:
-// resolving it from env/context, opening an SSH tunnel when needed,
-// and providing the effective host for both the docker client and
-// subprocess commands.
-//
-// It is the single source of truth for the effective host. Subprocesses
-// (docker compose, custom commands) receive the host via a per-command
-// environment overlay — no process-global environment is touched.
-type DockerHostSession struct {
-	// EffectiveHost is the host the docker client should connect to.
-	// It is either the host resolved from the environment/context or
-	// a local unix socket URL forwarded over SSH.
-	EffectiveHost string
-
-	// cleanup releases the SSH tunnel (if any).
-	cleanup func() error
-}
-
-// Close releases all resources held by the session. It is safe to call
-// Close multiple times; subsequent calls are no-ops.
-func (s *DockerHostSession) Close() error {
-	if s == nil || s.cleanup == nil {
-		return nil
-	}
-	err := s.cleanup()
-	s.cleanup = nil
-	return err
-}
-
-// EffectiveEnv returns a list of environment variables (in the form
-// "KEY=value") that should be applied to subprocess commands so they
-// talk to the same docker daemon as the client.
-//
-// Example:
-//
-//	cmd.Env = append(os.Environ(), session.EffectiveEnv()...)
-func (s *DockerHostSession) EffectiveEnv() []string {
-	if s == nil || s.EffectiveHost == "" {
-		return nil
-	}
-	return []string{dockerHostEnvKey + "=" + s.EffectiveHost}
-}
-
-// newDockerHostSession resolves the docker host and, if it is an ssh://
-// URL, establishes a tunnel. No process-global environment is modified;
-// callers use EffectiveHost for the client and EffectiveEnv() to pass
-// the host to individual subprocess commands.
-func newDockerHostSession(osCommand *OSCommand) (*DockerHostSession, error) {
-	host, err := determineDockerHost()
-	if err != nil {
-		ogLog.Printf("> could not determine host %v", err)
-	}
-
-	// Ask the SSH handler to open a tunnel when the resolved host is
-	// an ssh:// URL. The handler does not touch the environment.
-	tunnelCloser, effectiveHost, err := ssh.NewSSHHandler(osCommand).MaybeCreateSSHTunnel(host)
-	if err != nil {
-		return nil, err
-	}
-
-	closed := false
-	cleanup := func() error {
-		if closed {
-			return nil
-		}
-		closed = true
-		return tunnelCloser.Close()
-	}
-
-	return &DockerHostSession{
-		EffectiveHost: effectiveHost,
-		cleanup:       cleanup,
-	}, nil
-}
-
 // DockerCommand is our main docker interface
 type DockerCommand struct {
 	Log                    *logrus.Entry
@@ -122,11 +47,7 @@ type DockerCommand struct {
 	ContainerMutex   deadlock.Mutex
 	ServiceMutex     deadlock.Mutex
 
-	// hostSession owns the effective docker host, the SSH tunnel (if
-	// any) and the environment restoration logic. It is the single
-	// source of truth for host-related state; nothing else in
-	// DockerCommand should track the host, tunnel or env state.
-	hostSession *DockerHostSession
+	Closers []io.Closer
 }
 
 var _ io.Closer = &DockerCommand{}
@@ -134,11 +55,6 @@ var _ io.Closer = &DockerCommand{}
 // LimitedDockerCommand is a stripped-down DockerCommand with just the methods the container/service/image might need
 type LimitedDockerCommand interface {
 	NewCommandObject(CommandObject) CommandObject
-	RunCommand(command string) error
-	RunCommandWithOutput(command string) (string, error)
-	RunCommandWithOutputContext(ctx context.Context, command string) (string, error)
-	ExecutableFromString(command string) *exec.Cmd
-	RunCustomCommand(command string) *exec.Cmd
 }
 
 // CommandObject is what we pass to our template resolvers when we are running a custom command. We do not guarantee that all fields will be populated: just the ones that make sense for the current context
@@ -185,18 +101,32 @@ func newDockerClient(dockerHost string) (*client.Client, error) {
 
 // NewDockerCommand it runs docker commands
 func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.TranslationSet, config *config.AppConfig, errorChan chan error) (*DockerCommand, error) {
-	// All host-related concerns (resolution, SSH tunnel, env
-	// snapshot/restore) are delegated to DockerHostSession.
-	// NewDockerCommand only consumes the effective host and the
-	// cleanup closure — it never touches DOCKER_HOST directly.
-	hostSession, err := newDockerHostSession(osCommand)
+	dockerHost, err := determineDockerHost()
+	if err != nil {
+		ogLog.Printf("> could not determine host %v", err)
+	}
+
+	// NOTE: Inject the determined docker host to the environment. This allows the
+	//       `SSHHandler.HandleSSHDockerHost()` to create a local unix socket tunneled
+	//       over SSH to the specified ssh host.
+	if strings.HasPrefix(dockerHost, "ssh://") {
+		os.Setenv(dockerHostEnvKey, dockerHost)
+	}
+
+	tunnelCloser, err := ssh.NewSSHHandler(osCommand).HandleSSHDockerHost()
 	if err != nil {
 		ogLog.Fatal(err)
 	}
 
-	cli, err := newDockerClient(hostSession.EffectiveHost)
+	// Retrieve the docker host from the environment which could have been set by
+	// the `SSHHandler.HandleSSHDockerHost()` and override `dockerHost`.
+	dockerHostFromEnv := os.Getenv(dockerHostEnvKey)
+	if dockerHostFromEnv != "" {
+		dockerHost = dockerHostFromEnv
+	}
+
+	cli, err := newDockerClient(dockerHost)
 	if err != nil {
-		_ = hostSession.Close()
 		ogLog.Fatal(err)
 	}
 
@@ -208,12 +138,12 @@ func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.Translat
 		Client:                 cli,
 		ErrorChan:              errorChan,
 		InDockerComposeProject: true,
-		hostSession:            hostSession,
+		Closers:                []io.Closer{tunnelCloser},
 	}
 
 	dockerCommand.setDockerComposeCommand(config)
 
-	err = dockerCommand.RunCommand(
+	err = osCommand.RunCommand(
 		utils.ApplyTemplate(
 			config.UserConfig.CommandTemplates.CheckDockerComposeConfig,
 			dockerCommand.NewCommandObject(CommandObject{}),
@@ -249,52 +179,19 @@ func (c *DockerCommand) setDockerComposeCommand(config *config.AppConfig) {
 	}
 
 	// it's possible that a user is still using docker-compose, so we'll check if 'docker comopose' is available, and if not, we'll fall back to 'docker-compose'
-	err := c.RunCommand("docker compose version")
+	err := c.OSCommand.RunCommand("docker compose version")
 	if err != nil {
 		config.UserConfig.CommandTemplates.DockerCompose = "docker-compose"
 	}
 }
 
 func (c *DockerCommand) Close() error {
-	// All cleanup (SSH tunnel teardown, DOCKER_HOST restoration) is
-	// owned and performed by the host session. We just delegate to it.
-	return c.hostSession.Close()
-}
-
-// RunCommand runs a docker/compose command with the host session's
-// DOCKER_HOST applied as a per-command environment variable. This
-// ensures the subprocess talks to the same daemon as our client
-// without touching the process-global environment.
-func (c *DockerCommand) RunCommand(command string) error {
-	return c.OSCommand.RunCommandWithEnv(command, c.hostSession.EffectiveEnv())
-}
-
-// RunCommandWithOutput is like RunCommand but returns the command output.
-func (c *DockerCommand) RunCommandWithOutput(command string) (string, error) {
-	return c.OSCommand.RunCommandWithOutputWithEnv(command, c.hostSession.EffectiveEnv())
-}
-
-// RunCommandWithOutputContext is like RunCommandWithOutput but with a context.
-func (c *DockerCommand) RunCommandWithOutputContext(ctx context.Context, command string) (string, error) {
-	return c.OSCommand.RunCommandWithOutputContextWithEnv(ctx, command, c.hostSession.EffectiveEnv())
-}
-
-// ExecutableFromString creates an exec.Cmd from a command string, with
-// the host session's DOCKER_HOST applied as a per-command environment
-// variable.
-func (c *DockerCommand) ExecutableFromString(command string) *exec.Cmd {
-	return c.OSCommand.ExecutableFromStringWithEnv(command, c.hostSession.EffectiveEnv())
-}
-
-// RunCustomCommand creates an exec.Cmd for a custom command with the
-// host session's DOCKER_HOST applied.
-func (c *DockerCommand) RunCustomCommand(command string) *exec.Cmd {
-	return c.OSCommand.RunCustomCommandWithEnv(command, c.hostSession.EffectiveEnv())
+	return utils.CloseMany(c.Closers)
 }
 
 func (c *DockerCommand) CreateClientStatMonitor(container *Container) {
 	container.MonitoringStats = true
-	stream, err := c.Client.ContainerStats(context.Background(), container.ID, true)
+	stream, err := c.Client.ContainerStats(container.StatsCtx, container.ID, true)
 	if err != nil {
 		// not creating error panel because if we've disconnected from docker we'll
 		// have already created an error panel
@@ -498,6 +395,7 @@ func (c *DockerCommand) GetContainers(existingContainers []*Container) ([]*Conta
 
 		// initialise the container if it's completely new
 		if newContainer == nil {
+			statsCtx, statsCancel := context.WithCancel(context.Background())
 			newContainer = &Container{
 				ID:            ctr.ID,
 				Client:        c.Client,
@@ -505,6 +403,15 @@ func (c *DockerCommand) GetContainers(existingContainers []*Container) ([]*Conta
 				Log:           c.Log,
 				DockerCommand: c,
 				Tr:            c.Tr,
+				StatsCtx:      statsCtx,
+				StatsCancel:   statsCancel,
+			}
+		} else {
+			// If the container state changed (e.g. restarted), clear the
+			// stats history so that CPU/memory graphs don't retain stale
+			// data from before the state transition.
+			if newContainer.Container.State != ctr.State {
+				newContainer.ClearStats()
 			}
 		}
 
@@ -527,6 +434,22 @@ func (c *DockerCommand) GetContainers(existingContainers []*Container) ([]*Conta
 		ownContainers[i] = newContainer
 	}
 
+	// Cancel stats contexts for containers that no longer appear in the
+	// list (e.g. they were deleted). This causes their background
+	// stat-monitoring goroutines to exit cleanly instead of continuing
+	// to run and potentially log errors.
+	{
+		newIDs := make(map[string]bool, len(ownContainers))
+		for _, ctr := range ownContainers {
+			newIDs[ctr.ID] = true
+		}
+		for _, existing := range existingContainers {
+			if !newIDs[existing.ID] && existing.StatsCancel != nil {
+				existing.StatsCancel()
+			}
+		}
+	}
+
 	c.SetContainerDetails(ownContainers)
 
 	return ownContainers, nil
@@ -539,7 +462,7 @@ func (c *DockerCommand) GetServices() ([]*Service, error) {
 	}
 
 	composeCommand := c.Config.UserConfig.CommandTemplates.DockerCompose
-	output, err := c.RunCommandWithOutput(fmt.Sprintf("%s config --services", composeCommand))
+	output, err := c.OSCommand.RunCommandWithOutput(fmt.Sprintf("%s config --services", composeCommand))
 	if err != nil {
 		return nil, err
 	}
@@ -595,7 +518,7 @@ func (c *DockerCommand) SetContainerDetails(containers []*Container) {
 
 // ViewAllLogs attaches to a subprocess viewing all the logs from docker-compose
 func (c *DockerCommand) ViewAllLogs(project *Project) (*exec.Cmd, error) {
-	cmd := c.executableFromString(
+	cmd := c.OSCommand.ExecutableFromString(
 		utils.ApplyTemplate(
 			c.OSCommand.Config.UserConfig.CommandTemplates.ViewAllLogs,
 			c.NewCommandObject(CommandObject{Project: project}),
@@ -614,7 +537,7 @@ func (c *DockerCommand) DockerComposeConfig() string {
 
 // DockerComposeConfigForProject returns the result of 'docker-compose config' for a specific project
 func (c *DockerCommand) DockerComposeConfigForProject(project *Project) string {
-	output, err := c.runCommandWithOutput(
+	output, err := c.OSCommand.RunCommandWithOutput(
 		utils.ApplyTemplate(
 			c.OSCommand.Config.UserConfig.CommandTemplates.DockerComposeConfig,
 			c.NewCommandObject(CommandObject{Project: project}),

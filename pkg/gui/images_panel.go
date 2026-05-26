@@ -67,7 +67,7 @@ func (gui *Gui) getImagesPanel() *panels.SideListPanel[*commands.Image] {
 
 func (gui *Gui) renderImageConfigTask(image *commands.Image) tasks.TaskFunc {
 	return gui.NewRenderStringTask(RenderStringTaskOpts{
-		GetStrContent: func() string { return gui.imageConfigStr(image) },
+		GetStrContent: func(_ int64) string { return gui.imageConfigStr(image) },
 		Autoscroll:    false,
 		Wrap:          false, // don't care what your config is this page is ugly without wrapping
 	})

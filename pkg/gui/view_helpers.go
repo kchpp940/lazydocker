@@ -74,6 +74,8 @@ func (gui *Gui) previousView(g *gocui.Gui, v *gocui.View) error {
 func (gui *Gui) resetMainView() {
 	gui.State.Panels.Main.ObjectKey = ""
 	gui.Views.Main.Wrap = gui.Config.UserConfig.Gui.WrapMainPanel
+	gui.incrementMainViewGeneration()
+	gui.clearMainView()
 }
 
 // if the cursor down past the last item, move it to the last line
@@ -152,12 +154,17 @@ func (gui *Gui) renderString(g *gocui.Gui, viewName, s string) error {
 	return nil
 }
 
-func (gui *Gui) RenderStringMain(s string) {
+func (gui *Gui) RenderStringMain(s string, expectedGen int64) {
+	if !gui.mainViewGenerationMatches(expectedGen) {
+		return
+	}
 	_ = gui.renderString(gui.g, "main", s)
 }
 
-// reRenderString sets the main view's content, without changing its origin
-func (gui *Gui) reRenderStringMain(s string) {
+func (gui *Gui) reRenderStringMain(s string, expectedGen int64) {
+	if !gui.mainViewGenerationMatches(expectedGen) {
+		return
+	}
 	gui.reRenderString("main", s)
 }
 
@@ -243,10 +250,31 @@ func (gui *Gui) popupPanelFocused() bool {
 }
 
 func (gui *Gui) clearMainView() {
-	mainView := gui.Views.Main
-	mainView.Clear()
-	_ = mainView.SetOrigin(0, 0)
-	_ = mainView.SetCursor(0, 0)
+	gui.g.Update(func(*gocui.Gui) error {
+		mainView := gui.Views.Main
+		mainView.Clear()
+		_ = mainView.SetOrigin(0, 0)
+		_ = mainView.SetCursor(0, 0)
+		return nil
+	})
+}
+
+func (gui *Gui) incrementMainViewGeneration() {
+	gui.mainViewGenerationMutex.Lock()
+	defer gui.mainViewGenerationMutex.Unlock()
+	gui.mainViewGeneration++
+}
+
+func (gui *Gui) getMainViewGeneration() int64 {
+	gui.mainViewGenerationMutex.Lock()
+	defer gui.mainViewGenerationMutex.Unlock()
+	return gui.mainViewGeneration
+}
+
+func (gui *Gui) mainViewGenerationMatches(expectedGen int64) bool {
+	gui.mainViewGenerationMutex.Lock()
+	defer gui.mainViewGenerationMutex.Unlock()
+	return expectedGen == gui.mainViewGeneration
 }
 
 func (gui *Gui) HandleClick(v *gocui.View, itemCount int, selectedLine *int, handleSelect func() error) error {

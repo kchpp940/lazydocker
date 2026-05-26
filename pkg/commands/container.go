@@ -38,6 +38,11 @@ type Container struct {
 	Tr              *i18n.TranslationSet
 
 	StatsMutex deadlock.Mutex
+
+	// StatsCtx is cancelled when the container is removed from the list,
+	// causing the background stat-monitoring goroutine to exit cleanly.
+	StatsCtx    context.Context
+	StatsCancel context.CancelFunc
 }
 
 // Remove removes the container
@@ -104,7 +109,7 @@ func (c *Container) Attach() (*exec.Cmd, error) {
 
 	c.Log.Warn(fmt.Sprintf("attaching to container %s", c.Name))
 	// TODO: use SDK
-	cmd := c.DockerCommand.executableFromString(fmt.Sprintf("docker attach --sig-proxy=false %s", c.ID))
+	cmd := c.OSCommand.NewCmd("docker", "attach", "--sig-proxy=false", c.ID)
 	return cmd, nil
 }
 
@@ -149,4 +154,13 @@ func (c *Container) RenderTop(ctx context.Context) (string, error) {
 // after it starts.
 func (c *Container) DetailsLoaded() bool {
 	return c.Details.ContainerJSONBase != nil
+}
+
+// ClearStats clears the recorded stats history for this container.
+// Called when a container restarts or is otherwise recycled to prevent
+// stale CPU/memory graph data from persisting across restarts.
+func (c *Container) ClearStats() {
+	c.StatsMutex.Lock()
+	defer c.StatsMutex.Unlock()
+	c.StatHistory = nil
 }

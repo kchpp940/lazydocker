@@ -121,16 +121,19 @@ func (gui *Gui) renderServiceStats(service *commands.Service) tasks.TaskFunc {
 
 func (gui *Gui) renderServiceTop(service *commands.Service) tasks.TaskFunc {
 	return gui.NewTickerTask(TickerTaskOpts{
-		Func: func(ctx context.Context, notifyStopped chan struct{}) {
+		Func: func(ctx context.Context, notifyStopped chan struct{}, gen int64) {
 			contents, err := service.RenderTop(ctx)
 			if err != nil {
-				gui.RenderStringMain(err.Error())
+				gui.RenderStringMain(err.Error(), gen)
 			}
 
-			gui.reRenderStringMain(contents)
+			if ctx.Err() != nil {
+				return
+			}
+			gui.reRenderStringMain(contents, gen)
 		},
 		Duration:   time.Second,
-		Before:     func(ctx context.Context) { gui.clearMainView() },
+		Before:     func(ctx context.Context, gen int64) { gui.clearMainView() },
 		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
 		Autoscroll: false,
 	})
@@ -189,7 +192,7 @@ func (gui *Gui) handleServiceRemoveMenu(g *gocui.Gui, v *gocui.View) error {
 			LabelColumns: option.getDisplayStrings(),
 			OnPress: func() error {
 				return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
-					if err := gui.DockerCommand.runCommand(option.command); err != nil {
+					if err := gui.OSCommand.RunCommand(option.command); err != nil {
 						return gui.createErrorPanel(err.Error())
 					}
 
@@ -345,7 +348,7 @@ func (gui *Gui) handleProjectUp(g *gocui.Gui, v *gocui.View) error {
 		)
 
 		return gui.WithWaitingStatus(gui.Tr.UppingProjectStatus, func() error {
-			if err := gui.DockerCommand.runCommand(cmdStr); err != nil {
+			if err := gui.OSCommand.RunCommand(cmdStr); err != nil {
 				return gui.createErrorPanel(err.Error())
 			}
 			return nil
@@ -374,7 +377,7 @@ func (gui *Gui) handleProjectDown(g *gocui.Gui, v *gocui.View) error {
 			command:     downCommand,
 			onPress: func() error {
 				return gui.WithWaitingStatus(gui.Tr.DowningStatus, func() error {
-					if err := gui.DockerCommand.runCommand(downCommand); err != nil {
+					if err := gui.OSCommand.RunCommand(downCommand); err != nil {
 						return gui.createErrorPanel(err.Error())
 					}
 					return nil
@@ -386,7 +389,7 @@ func (gui *Gui) handleProjectDown(g *gocui.Gui, v *gocui.View) error {
 			command:     downWithVolumesCommand,
 			onPress: func() error {
 				return gui.WithWaitingStatus(gui.Tr.DowningStatus, func() error {
-					if err := gui.DockerCommand.runCommand(downWithVolumesCommand); err != nil {
+					if err := gui.OSCommand.RunCommand(downWithVolumesCommand); err != nil {
 						return gui.createErrorPanel(err.Error())
 					}
 					return nil
@@ -452,7 +455,7 @@ func (gui *Gui) handleServiceRestartMenu(g *gocui.Gui, v *gocui.View) error {
 			),
 			onPress: func() error {
 				return gui.WithWaitingStatus(gui.Tr.RestartingStatus, func() error {
-					if err := gui.DockerCommand.runCommand(recreateCommand); err != nil {
+					if err := gui.OSCommand.RunCommand(recreateCommand); err != nil {
 						return gui.createErrorPanel(err.Error())
 					}
 					return nil
@@ -466,7 +469,7 @@ func (gui *Gui) handleServiceRestartMenu(g *gocui.Gui, v *gocui.View) error {
 				gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
 			),
 			onPress: func() error {
-				return gui.runSubprocess(gui.DockerCommand.runCustomCommand(rebuildCommand))
+				return gui.runSubprocess(gui.OSCommand.RunCustomCommand(rebuildCommand))
 			},
 		},
 	}

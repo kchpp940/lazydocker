@@ -57,13 +57,7 @@ func (c *OSCommand) SetCommand(cmd func(string, ...string) *exec.Cmd) {
 
 // RunCommandWithOutput wrapper around commands returning their output and error
 func (c *OSCommand) RunCommandWithOutput(command string) (string, error) {
-	return c.RunCommandWithOutputWithEnv(command, nil)
-}
-
-// RunCommandWithOutputWithEnv is like RunCommandWithOutput but with additional
-// environment variables applied to the subprocess.
-func (c *OSCommand) RunCommandWithOutputWithEnv(command string, env []string) (string, error) {
-	cmd := c.ExecutableFromStringWithEnv(command, env)
+	cmd := c.ExecutableFromString(command)
 	before := time.Now()
 	output, err := sanitisedCommandOutput(cmd.Output())
 	c.Log.Warn(fmt.Sprintf("'%s': %s", command, time.Since(before)))
@@ -72,13 +66,7 @@ func (c *OSCommand) RunCommandWithOutputWithEnv(command string, env []string) (s
 
 // RunCommandWithOutput wrapper around commands returning their output and error
 func (c *OSCommand) RunCommandWithOutputContext(ctx context.Context, command string) (string, error) {
-	return c.RunCommandWithOutputContextWithEnv(ctx, command, nil)
-}
-
-// RunCommandWithOutputContextWithEnv is like RunCommandWithOutputContext but with
-// additional environment variables applied to the subprocess.
-func (c *OSCommand) RunCommandWithOutputContextWithEnv(ctx context.Context, command string, env []string) (string, error) {
-	cmd := c.ExecutableFromStringContextWithEnv(ctx, command, env)
+	cmd := c.ExecutableFromStringContext(ctx, command)
 	before := time.Now()
 	output, err := sanitisedCommandOutput(cmd.Output())
 	c.Log.Warn(fmt.Sprintf("'%s': %s", command, time.Since(before)))
@@ -98,39 +86,19 @@ func (c *OSCommand) RunExecutable(cmd *exec.Cmd) error {
 
 // ExecutableFromString takes a string like `docker ps -a` and returns an executable command for it
 func (c *OSCommand) ExecutableFromString(commandStr string) *exec.Cmd {
-	return c.ExecutableFromStringWithEnv(commandStr, nil)
-}
-
-// ExecutableFromStringWithEnv is like ExecutableFromString but with additional
-// environment variables applied to the subprocess.
-func (c *OSCommand) ExecutableFromStringWithEnv(commandStr string, env []string) *exec.Cmd {
 	splitCmd := str.ToArgv(commandStr)
-	return c.NewCmdWithEnv(splitCmd[0], splitCmd[1:], env)
+	return c.NewCmd(splitCmd[0], splitCmd[1:]...)
 }
 
 // Same as ExecutableFromString but cancellable via a context
 func (c *OSCommand) ExecutableFromStringContext(ctx context.Context, commandStr string) *exec.Cmd {
-	return c.ExecutableFromStringContextWithEnv(ctx, commandStr, nil)
-}
-
-// ExecutableFromStringContextWithEnv is like ExecutableFromStringContext but with
-// additional environment variables applied to the subprocess.
-func (c *OSCommand) ExecutableFromStringContextWithEnv(ctx context.Context, commandStr string, env []string) *exec.Cmd {
 	splitCmd := str.ToArgv(commandStr)
-	cmd := exec.CommandContext(ctx, splitCmd[0], splitCmd[1:]...)
-	cmd.Env = append(os.Environ(), env...)
-	return cmd
+	return exec.CommandContext(ctx, splitCmd[0], splitCmd[1:]...)
 }
 
 func (c *OSCommand) NewCmd(cmdName string, commandArgs ...string) *exec.Cmd {
-	return c.NewCmdWithEnv(cmdName, commandArgs, nil)
-}
-
-// NewCmdWithEnv is like NewCmd but with additional environment variables
-// applied to the subprocess.
-func (c *OSCommand) NewCmdWithEnv(cmdName string, commandArgs []string, env []string) *exec.Cmd {
 	cmd := c.command(cmdName, commandArgs...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = os.Environ()
 	return cmd
 }
 
@@ -155,13 +123,7 @@ func (c *OSCommand) NewCommandStringWithShell(commandStr string) string {
 
 // RunCommand runs a command and just returns the error
 func (c *OSCommand) RunCommand(command string) error {
-	return c.RunCommandWithEnv(command, nil)
-}
-
-// RunCommandWithEnv is like RunCommand but with additional environment
-// variables applied to the subprocess.
-func (c *OSCommand) RunCommandWithEnv(command string, env []string) error {
-	_, err := c.RunCommandWithOutputWithEnv(command, env)
+	_, err := c.RunCommandWithOutput(command)
 	return err
 }
 
@@ -340,13 +302,7 @@ func (c *OSCommand) GetLazydockerPath() string {
 
 // RunCustomCommand returns the pointer to a custom command
 func (c *OSCommand) RunCustomCommand(command string) *exec.Cmd {
-	return c.RunCustomCommandWithEnv(command, nil)
-}
-
-// RunCustomCommandWithEnv is like RunCustomCommand but with additional
-// environment variables applied to the subprocess.
-func (c *OSCommand) RunCustomCommandWithEnv(command string, env []string) *exec.Cmd {
-	return c.NewCmdWithEnv(c.Platform.shell, []string{c.Platform.shellArg, command}, env)
+	return c.NewCmd(c.Platform.shell, c.Platform.shellArg, command)
 }
 
 // PipeCommands runs a heap of commands and pipes their inputs/outputs together like A | B | C
