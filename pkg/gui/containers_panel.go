@@ -34,7 +34,7 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 	return &panels.SideListPanel[*commands.Container]{
 		ContextState: &panels.ContextState[*commands.Container]{
 			GetMainTabs: func() []panels.MainTab[*commands.Container] {
-				return []panels.MainTab[*commands.Container]{
+				tabs := []panels.MainTab[*commands.Container]{
 					{
 						Key:    "logs",
 						Title:  gui.Tr.LogsTitle,
@@ -61,6 +61,14 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 						Render: gui.renderContainerTop,
 					},
 				}
+				if gui.Config.UserConfig.Alerts.Enabled() {
+					tabs = append(tabs, panels.MainTab[*commands.Container]{
+						Key:    "alerts",
+						Title:  gui.Tr.AlertsTitle,
+						Render: gui.renderContainerAlerts,
+					})
+				}
+				return tabs
 			},
 			GetItemContextCacheKey: func(container *commands.Container) string {
 				// Including the container state in the cache key so that if the container
@@ -117,7 +125,7 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 			return true
 		},
 		GetTableCells: func(container *commands.Container) []string {
-			return presentation.GetContainerDisplayStrings(&gui.Config.UserConfig.Gui, container)
+			return presentation.GetContainerDisplayStrings(&gui.Config.UserConfig.Gui, &gui.Config.UserConfig.Alerts, container)
 		},
 	}
 }
@@ -245,6 +253,16 @@ func (gui *Gui) renderContainerStats(container *commands.Container) tasks.TaskFu
 		Before:     func(ctx context.Context) { gui.clearMainView() },
 		Wrap:       false, // wrapping looks bad here so we're overriding the config value
 		Autoscroll: false,
+	})
+}
+
+func (gui *Gui) renderContainerAlerts(container *commands.Container) tasks.TaskFunc {
+	return gui.NewSimpleRenderStringTask(func() string {
+		contents, err := presentation.RenderContainerAlertSummary(&gui.Config.UserConfig.Alerts, container)
+		if err != nil {
+			return err.Error()
+		}
+		return contents
 	})
 }
 

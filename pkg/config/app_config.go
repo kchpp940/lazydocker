@@ -71,6 +71,11 @@ type UserConfig struct {
 	// Replacements determines how we render an item's info
 	Replacements Replacements `yaml:"replacements,omitempty"`
 
+	// Alerts configures resource anomaly alerts shown on containers/services
+	// panels and rendered in the main view.
+	// When a threshold is the zero value for its type, that alert is disabled.
+	Alerts AlertsConfig `yaml:"alerts,omitempty"`
+
 	// For demo purposes: any list item with one of these strings as a substring
 	// will be filtered out and not displayed.
 	// Not documented because it's subject to change
@@ -82,6 +87,33 @@ type UserConfig struct {
 
 	// ActiveProfile is the name of the currently active compose profile.
 	ActiveProfile string `yaml:"activeProfile,omitempty"`
+}
+
+// AlertsConfig configures the thresholds for the resource anomaly alerts on
+// the Containers and Services panels. Each threshold is disabled when it is
+// the zero value for its type.
+type AlertsConfig struct {
+	// CPUPercent is the CPU usage percentage (0-100+) above which the container
+	// will be marked with an alert badge. 0 disables.
+	CPUPercent float64 `yaml:"cpuPercent,omitempty"`
+
+	// MemoryPercent is the memory usage percentage (0-100+) above which the
+	// container will be marked with an alert badge. 0 disables.
+	MemoryPercent float64 `yaml:"memoryPercent,omitempty"`
+
+	// RestartCount is the number of restarts (as reported by docker inspect)
+	// at or above which the container will be marked with an alert badge.
+	// 0 disables.
+	RestartCount int `yaml:"restartCount,omitempty"`
+
+	// Unhealthy, when true, marks any container whose health check reports
+	// "unhealthy".
+	Unhealthy bool `yaml:"unhealthy,omitempty"`
+}
+
+// Enabled reports whether any alert threshold is configured.
+func (a AlertsConfig) Enabled() bool {
+	return a.CPUPercent > 0 || a.MemoryPercent > 0 || a.RestartCount > 0 || a.Unhealthy
 }
 
 // ThemeConfig is for setting the colors of panels and some text.

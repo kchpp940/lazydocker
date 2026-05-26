@@ -469,15 +469,19 @@ func (c *DockerCommand) GetProjectNames(containers []*Container) []string {
 }
 
 func (c *DockerCommand) assignContainersToServices(containers []*Container, services []*Service) {
-L:
 	for _, service := range services {
+		var matched []*Container
 		for _, ctr := range containers {
 			if !ctr.OneOff && ctr.ServiceName == service.Name && ctr.ProjectName == service.ProjectName {
-				service.Container = ctr
-				continue L
+				matched = append(matched, ctr)
 			}
 		}
-		service.Container = nil
+		service.Containers = matched
+		if len(matched) > 0 {
+			service.Container = matched[0]
+		} else {
+			service.Container = nil
+		}
 	}
 }
 

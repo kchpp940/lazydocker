@@ -122,6 +122,7 @@ type TranslationSet struct {
 	NoContainerForService       string
 	CannotDisplayEnvVariables   string
 	CannotManageNonLocalService string
+	AlertsTitle                 string
 
 	No  string
 	Yes string
@@ -259,6 +260,7 @@ func englishSet() TranslationSet {
 		NoContainerForService:       "No logs to show; service is not associated with a container",
 		CannotDisplayEnvVariables:   "Something went wrong while displaying environment variables",
 		CannotManageNonLocalService: "This service belongs to a different compose project. Run lazydocker from that project's directory to manage it.",
+		AlertsTitle:                 "Alerts",
 
 		NoContainers: "No containers",
 		NoContainer:  "No container",
