@@ -3,16 +3,21 @@ package gui
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/fatih/color"
 	"github.com/jesseduffield/gocui"
 	"github.com/jesseduffield/lazydocker/pkg/commands"
+	"github.com/jesseduffield/lazydocker/pkg/config"
 	"github.com/jesseduffield/lazydocker/pkg/gui/panels"
 	"github.com/jesseduffield/lazydocker/pkg/gui/presentation"
+	"github.com/jesseduffield/lazydocker/pkg/gui/types"
 	"github.com/jesseduffield/lazydocker/pkg/tasks"
 	"github.com/jesseduffield/lazydocker/pkg/utils"
 	"github.com/jesseduffield/yaml"
+	"github.com/samber/lo"
 )
 
 func (gui *Gui) getProjectPanel() *panels.SideListPanel[*commands.Project] {
@@ -29,6 +34,11 @@ func (gui *Gui) getProjectPanel() *panels.SideListPanel[*commands.Project] {
 						Key:    "config",
 						Title:  gui.Tr.DockerComposeConfigTitle,
 						Render: gui.renderDockerComposeConfig,
+					},
+					{
+						Key:    "profiles",
+						Title:  gui.Tr.ProfilesTitle,
+						Render: gui.renderProfiles,
 					},
 					{
 						Key:    "credits",
@@ -191,12 +201,12 @@ func (gui *Gui) renderAllLogs(project *commands.Project) tasks.TaskFunc {
 }
 
 func (gui *Gui) renderDockerComposeConfig(project *commands.Project) tasks.TaskFunc {
-	if !gui.DockerCommand.InDockerComposeProject {
+	if !gui.DockerCommand.InDockerComposeProject && gui.DockerCommand.ActiveProfile == nil {
 		return gui.NewSimpleRenderStringTask(func() string {
-			return "Compose config is only available when launched from a docker-compose project directory"
+			return "Compose config is only available when launched from a docker-compose project directory or with an active profile"
 		})
 	}
-	if project != nil && project.Name != gui.DockerCommand.LocalProjectName {
+	if project != nil && project.Name != gui.DockerCommand.LocalProjectName && gui.DockerCommand.LocalProjectName != "" {
 		return gui.NewSimpleRenderStringTask(func() string {
 			return "Compose config is not available for non-local projects"
 		})
@@ -204,6 +214,79 @@ func (gui *Gui) renderDockerComposeConfig(project *commands.Project) tasks.TaskF
 	return gui.NewSimpleRenderStringTask(func() string {
 		return utils.ColoredYamlString(gui.DockerCommand.DockerComposeConfigForProject(project))
 	})
+}
+
+// renderProfiles renders the profiles management view in the main panel.
+func (gui *Gui) renderProfiles(_project *commands.Project) tasks.TaskFunc {
+	return gui.NewSimpleRenderStringTask(func() string {
+		return gui.profilesStr()
+	})
+}
+
+// profilesStr builds the display string for the profiles management view.
+func (gui *Gui) profilesStr() string {
+	var sb strings.Builder
+
+	activeProfileName := gui.Config.GetActiveProfileName()
+	profiles := gui.Config.GetComposeProfiles()
+
+	sb.WriteString(utils.ColoredString(gui.Tr.ProfilesTitle+":", color.FgCyan))
+	sb.WriteString("\n\n")
+
+	if activeProfileName != "" {
+		sb.WriteString(utils.ColoredString(gui.Tr.ActiveProfile+": ", color.FgGreen))
+		sb.WriteString(utils.ColoredString(activeProfileName, color.FgBlue))
+		sb.WriteString("\n\n")
+	} else {
+		sb.WriteString(utils.ColoredString(gui.Tr.NoActiveProfile, color.FgYellow))
+		sb.WriteString("\n\n")
+	}
+
+	if len(profiles) == 0 {
+		sb.WriteString(gui.Tr.NoProfilesSaved)
+		sb.WriteString("\n\n")
+	} else {
+		sb.WriteString(utils.ColoredString(gui.Tr.SavedProfiles+":\n", color.FgCyan))
+		sb.WriteString("\n")
+
+		names := lo.Keys(profiles)
+		sort.Strings(names)
+
+		for _, name := range names {
+			profile := profiles[name]
+			activeMark := "  "
+			if name == activeProfileName {
+				activeMark = utils.ColoredString("* ", color.FgGreen)
+			}
+			sb.WriteString(fmt.Sprintf("%s%s\n", activeMark, utils.ColoredString(name, color.FgBlue)))
+			if profile.ProjectName != "" {
+				pLabel := utils.ColoredString("  -p:", color.FgYellow)
+				sb.WriteString(fmt.Sprintf("   %s %s\n", pLabel, profile.ProjectName))
+			}
+			if len(profile.ComposeFiles) > 0 {
+				fLabel := utils.ColoredString("  -f:", color.FgYellow)
+				files := strings.Join(profile.ComposeFiles, ", ")
+				sb.WriteString(fmt.Sprintf("   %s %s\n", fLabel, files))
+			}
+			if len(profile.EnvFiles) > 0 {
+				efLabel := utils.ColoredString("  --env-file:", color.FgYellow)
+				envFiles := strings.Join(profile.EnvFiles, ", ")
+				sb.WriteString(fmt.Sprintf("   %s %s\n", efLabel, envFiles))
+			}
+			if profile.WorkingDir != "" {
+				dLabel := utils.ColoredString("  dir:", color.FgYellow)
+				sb.WriteString(fmt.Sprintf("   %s %s\n", dLabel, profile.WorkingDir))
+			}
+			sb.WriteString("\n")
+		}
+	}
+
+	sb.WriteString(utils.ColoredString(gui.Tr.ProfileKeybindings+":\n", color.FgCyan))
+	sb.WriteString(fmt.Sprintf("  %s - %s\n", utils.ColoredString("P", color.FgYellow), gui.Tr.SwitchProfile))
+	sb.WriteString(fmt.Sprintf("  %s - %s\n", utils.ColoredString("N", color.FgYellow), gui.Tr.CreateProfile))
+	sb.WriteString(fmt.Sprintf("  %s - %s\n", utils.ColoredString("D", color.FgYellow), gui.Tr.DeleteProfile))
+
+	return sb.String()
 }
 
 func (gui *Gui) handleOpenConfig(g *gocui.Gui, v *gocui.View) error {
@@ -236,4 +319,156 @@ func (gui *Gui) handleViewAllLogs(g *gocui.Gui, v *gocui.View) error {
 	}
 
 	return gui.runSubprocess(c)
+}
+
+// handleSwitchProfile shows a menu to switch between saved profiles.
+func (gui *Gui) handleSwitchProfile(g *gocui.Gui, v *gocui.View) error {
+	profiles := gui.Config.GetComposeProfiles()
+	if len(profiles) == 0 {
+		return gui.createErrorPanel(gui.Tr.NoProfilesSaved)
+	}
+
+	names := lo.Keys(profiles)
+	sort.Strings(names)
+
+	activeName := gui.Config.GetActiveProfileName()
+
+	menuItems := lo.Map(names, func(name string, _ int) *types.MenuItem {
+		profile := profiles[name]
+		label := name
+		if name == activeName {
+			label = utils.ColoredString(name+" ("+gui.Tr.CurrentlyActive+")", color.FgGreen)
+		}
+
+		return &types.MenuItem{
+			LabelColumns: []string{label, gui.profileSummary(profile)},
+			OnPress: func() error {
+				return gui.switchToProfile(name)
+			},
+		}
+	})
+
+	// Add "Clear active profile" option if a profile is currently active
+	if activeName != "" {
+		menuItems = append([]*types.MenuItem{
+			{
+				LabelColumns: []string{gui.Tr.ClearActiveProfile, ""},
+				OnPress: func() error {
+					return gui.switchToProfile("")
+				},
+			},
+		}, menuItems...)
+	}
+
+	return gui.Menu(CreateMenuOptions{
+		Title: gui.Tr.SwitchProfileTitle,
+		Items: menuItems,
+	})
+}
+
+// switchToProfile switches to the profile with the given name and refreshes the UI.
+func (gui *Gui) switchToProfile(name string) error {
+	if err := gui.DockerCommand.SwitchProfile(name); err != nil {
+		return gui.createErrorPanel(err.Error())
+	}
+
+	return gui.refreshAll()
+}
+
+// handleCreateProfile prompts the user to create a new compose profile from the
+// current settings.
+func (gui *Gui) handleCreateProfile(g *gocui.Gui, v *gocui.View) error {
+	return gui.createPromptPanel(gui.Tr.CreateProfileTitle, func(g *gocui.Gui, v *gocui.View) error {
+		name := gui.trimmedContent(v)
+		if name == "" {
+			return nil
+		}
+
+		// Use current project name as the profile project name
+		projectName := gui.DockerCommand.LocalProjectName
+
+		profile := &config.ComposeProfile{
+			Name:        name,
+			ProjectName: projectName,
+		}
+
+		// If there's an active profile, inherit its compose files and env files
+		if gui.DockerCommand.ActiveProfile != nil {
+			profile.ComposeFiles = gui.DockerCommand.ActiveProfile.ComposeFiles
+			profile.EnvFiles = gui.DockerCommand.ActiveProfile.EnvFiles
+			profile.WorkingDir = gui.DockerCommand.ActiveProfile.WorkingDir
+		}
+
+		if err := gui.Config.SaveComposeProfile(profile); err != nil {
+			return gui.createErrorPanel(err.Error())
+		}
+
+		// Automatically switch to the newly created profile
+		if err := gui.DockerCommand.SwitchProfile(name); err != nil {
+			return gui.createErrorPanel(err.Error())
+		}
+
+		return gui.refreshAll()
+	})
+}
+
+// handleDeleteProfile shows a menu to delete a saved profile.
+func (gui *Gui) handleDeleteProfile(g *gocui.Gui, v *gocui.View) error {
+	profiles := gui.Config.GetComposeProfiles()
+	if len(profiles) == 0 {
+		return gui.createErrorPanel(gui.Tr.NoProfilesSaved)
+	}
+
+	names := lo.Keys(profiles)
+	sort.Strings(names)
+
+	menuItems := lo.Map(names, func(name string, _ int) *types.MenuItem {
+		return &types.MenuItem{
+			LabelColumns: []string{name, gui.profileSummary(profiles[name])},
+			OnPress: func() error {
+				return gui.createConfirmationPanel(gui.Tr.Confirm,
+					fmt.Sprintf(gui.Tr.ConfirmDeleteProfile, name),
+					func(g *gocui.Gui, v *gocui.View) error {
+						if err := gui.DockerCommand.DeleteProfile(name); err != nil {
+							return gui.createErrorPanel(err.Error())
+						}
+						return gui.refreshAll()
+					}, nil)
+			},
+		}
+	})
+
+	return gui.Menu(CreateMenuOptions{
+		Title: gui.Tr.DeleteProfileTitle,
+		Items: menuItems,
+	})
+}
+
+// profileSummary returns a short summary string for a profile.
+func (gui *Gui) profileSummary(profile *config.ComposeProfile) string {
+	var parts []string
+	if profile.ProjectName != "" {
+		parts = append(parts, "-p "+profile.ProjectName)
+	}
+	if len(profile.ComposeFiles) > 0 {
+		parts = append(parts, "-f "+strings.Join(profile.ComposeFiles, " -f "))
+	}
+	if len(profile.EnvFiles) > 0 {
+		parts = append(parts, "--env-file "+strings.Join(profile.EnvFiles, " --env-file "))
+	}
+	if profile.WorkingDir != "" {
+		parts = append(parts, "dir: "+profile.WorkingDir)
+	}
+	return strings.Join(parts, " ")
+}
+
+// refreshAll refreshes all panels.
+func (gui *Gui) refreshAll() error {
+	if err := gui.refreshContainersAndServices(); err != nil {
+		return err
+	}
+	if err := gui.refreshProject(); err != nil {
+		return err
+	}
+	return nil
 }

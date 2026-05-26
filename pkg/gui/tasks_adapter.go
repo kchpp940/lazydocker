@@ -55,11 +55,10 @@ func (gui *Gui) NewSimpleRenderStringTask(getContent func() string) tasks.TaskFu
 func (gui *Gui) NewTask(opts TaskOpts) tasks.TaskFunc {
 	return func(ctx context.Context) {
 		mainView := gui.Views.Main
+		mainView.Autoscroll = opts.Autoscroll
 		mainView.Wrap = opts.Wrap
 
 		opts.Func(ctx)
-
-		gui.RestoreLogViewState()
 	}
 }
 

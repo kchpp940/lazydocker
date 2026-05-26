@@ -137,18 +137,21 @@ type TranslationSet struct {
 	FocusVolumes    string
 	FocusNetworks   string
 
-	Following             string
-	Paused                string
-	Highlight             string
-	EnterHighlightKeyword string
-	ClearHighlight        string
-	EnterTimestamp        string
-	TimestampNotFound     string
-	LogsCopied            string
-	ToggleFollow          string
-	CopyVisibleLogs       string
-	JumpToTimestamp       string
-	HighlightKeyword      string
+	ProfilesTitle        string
+	ActiveProfile        string
+	NoActiveProfile      string
+	NoProfilesSaved      string
+	SavedProfiles        string
+	ProfileKeybindings   string
+	SwitchProfile        string
+	SwitchProfileTitle   string
+	CreateProfile        string
+	CreateProfileTitle   string
+	DeleteProfile        string
+	DeleteProfileTitle   string
+	ClearActiveProfile   string
+	CurrentlyActive      string
+	ConfirmDeleteProfile string
 }
 
 func englishSet() TranslationSet {
@@ -293,17 +296,20 @@ func englishSet() TranslationSet {
 		FocusVolumes:    "focus volumes panel",
 		FocusNetworks:   "focus networks panel",
 
-		Following:             "Following",
-		Paused:                "Paused",
-		Highlight:             "Highlight",
-		EnterHighlightKeyword: "Enter keyword to highlight:",
-		ClearHighlight:        "clear highlight",
-		EnterTimestamp:        "Enter timestamp to jump to:",
-		TimestampNotFound:     "Timestamp not found in logs",
-		LogsCopied:            "Visible logs copied to clipboard",
-		ToggleFollow:          "toggle log following",
-		CopyVisibleLogs:       "copy visible logs",
-		JumpToTimestamp:       "jump to timestamp",
-		HighlightKeyword:      "highlight keyword",
+		ProfilesTitle:        "Profiles",
+		ActiveProfile:        "Active profile",
+		NoActiveProfile:      "No active profile",
+		NoProfilesSaved:      "No profiles saved. Press 'N' to create a new profile from current settings.",
+		SavedProfiles:        "Saved Profiles",
+		ProfileKeybindings:   "Keybindings",
+		SwitchProfile:        "switch profile",
+		SwitchProfileTitle:   "Switch Profile",
+		CreateProfile:        "create profile",
+		CreateProfileTitle:   "Create Profile (enter name)",
+		DeleteProfile:        "delete profile",
+		DeleteProfileTitle:   "Delete Profile",
+		ClearActiveProfile:   "Clear active profile",
+		CurrentlyActive:      "active",
+		ConfirmDeleteProfile: "Delete profile '%s'?",
 	}
 }

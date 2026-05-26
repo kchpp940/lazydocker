@@ -22,6 +22,17 @@ import (
 	"github.com/jesseduffield/yaml"
 )
 
+// ComposeProfile holds the settings for a named docker compose profile.
+// Users can save their frequently-used -p, -f, --env-file, and working directory
+// combinations as profiles, and quickly switch between them.
+type ComposeProfile struct {
+	Name         string   `yaml:"name"`
+	ProjectName  string   `yaml:"projectName,omitempty"`
+	ComposeFiles []string `yaml:"composeFiles,omitempty"`
+	EnvFiles     []string `yaml:"envFiles,omitempty"`
+	WorkingDir   string   `yaml:"workingDir,omitempty"`
+}
+
 // UserConfig holds all of the user-configurable options
 type UserConfig struct {
 	// Gui is for configuring visual things like colors and whether we show or
@@ -64,6 +75,13 @@ type UserConfig struct {
 	// will be filtered out and not displayed.
 	// Not documented because it's subject to change
 	Ignore []string `yaml:"ignore,omitempty"`
+
+	// ComposeProfiles stores named docker compose profiles that capture
+	// frequently-used -p, -f, --env-file, and working directory settings.
+	ComposeProfiles map[string]*ComposeProfile `yaml:"composeProfiles,omitempty"`
+
+	// ActiveProfile is the name of the currently active compose profile.
+	ActiveProfile string `yaml:"activeProfile,omitempty"`
 }
 
 // ThemeConfig is for setting the colors of panels and some text.
@@ -611,4 +629,169 @@ func (c *AppConfig) WriteToUserConfig(updateConfig func(*UserConfig) error) erro
 // ConfigFilename returns the filename of the current config file
 func (c *AppConfig) ConfigFilename() string {
 	return filepath.Join(c.ConfigDir, "config.yml")
+}
+
+// ComposeExecutionContext represents the complete execution context for
+// docker compose commands, including command flags, working directory,
+// and environment variables from env files.
+type ComposeExecutionContext struct {
+	Command    string            // The docker compose command with all flags (-p, -f, --env-file)
+	WorkingDir string            // Working directory for command execution
+	EnvVars    map[string]string // Environment variables loaded from env files
+}
+
+// BuildComposeExecutionContext builds the complete execution context from a profile.
+// This is the single source of truth for compose execution.
+func BuildComposeExecutionContext(baseCmd string, profile *ComposeProfile) (*ComposeExecutionContext, error) {
+	ctx := &ComposeExecutionContext{
+		Command:    baseCmd,
+		WorkingDir: "",
+		EnvVars:    make(map[string]string),
+	}
+
+	if profile == nil {
+		return ctx, nil
+	}
+
+	// Build the command string with all flags
+	ctx.Command = BuildDockerComposeCommand(baseCmd, profile)
+
+	// Set working directory
+	ctx.WorkingDir = profile.WorkingDir
+
+	// Load environment variables from env files
+	for _, envFile := range profile.EnvFiles {
+		envPath := envFile
+		if ctx.WorkingDir != "" && !filepath.IsAbs(envPath) {
+			envPath = filepath.Join(ctx.WorkingDir, envPath)
+		}
+		vars, err := LoadEnvFile(envPath)
+		if err != nil {
+			// Log a warning but don't fail - the env file might not exist yet
+			continue
+		}
+		for k, v := range vars {
+			ctx.EnvVars[k] = v
+		}
+	}
+
+	return ctx, nil
+}
+
+// LoadEnvFile loads environment variables from a .env file.
+// Returns a map of key-value pairs.
+func LoadEnvFile(path string) (map[string]string, error) {
+	vars := make(map[string]string)
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return vars, err
+	}
+
+	for _, line := range strings.Split(string(content), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+
+		key := strings.TrimSpace(parts[0])
+		value := strings.TrimSpace(parts[1])
+
+		// Remove quotes if present
+		value = strings.Trim(value, `"'`)
+
+		vars[key] = value
+	}
+
+	return vars, nil
+}
+
+// GetComposeProfiles returns all saved compose profiles.
+func (c *AppConfig) GetComposeProfiles() map[string]*ComposeProfile {
+	if c.UserConfig.ComposeProfiles == nil {
+		return map[string]*ComposeProfile{}
+	}
+	return c.UserConfig.ComposeProfiles
+}
+
+// GetComposeProfile returns the profile with the given name, or nil if not found.
+func (c *AppConfig) GetComposeProfile(name string) *ComposeProfile {
+	profiles := c.GetComposeProfiles()
+	return profiles[name]
+}
+
+// SaveComposeProfile saves a compose profile to the config file.
+// If a profile with the same name already exists, it is overwritten.
+func (c *AppConfig) SaveComposeProfile(profile *ComposeProfile) error {
+	return c.WriteToUserConfig(func(uc *UserConfig) error {
+		if uc.ComposeProfiles == nil {
+			uc.ComposeProfiles = make(map[string]*ComposeProfile)
+		}
+		uc.ComposeProfiles[profile.Name] = profile
+		return nil
+	})
+}
+
+// DeleteComposeProfile deletes a compose profile by name.
+func (c *AppConfig) DeleteComposeProfile(name string) error {
+	return c.WriteToUserConfig(func(uc *UserConfig) error {
+		if uc.ComposeProfiles != nil {
+			delete(uc.ComposeProfiles, name)
+		}
+		if uc.ActiveProfile == name {
+			uc.ActiveProfile = ""
+		}
+		return nil
+	})
+}
+
+// SetActiveProfile sets the active profile name in the config file.
+func (c *AppConfig) SetActiveProfile(name string) error {
+	return c.WriteToUserConfig(func(uc *UserConfig) error {
+		uc.ActiveProfile = name
+		return nil
+	})
+}
+
+// GetActiveProfileName returns the name of the currently active profile.
+func (c *AppConfig) GetActiveProfileName() string {
+	return c.UserConfig.ActiveProfile
+}
+
+// BuildDockerComposeCommand builds the docker compose command string from a profile.
+// It appends -p, -f, and --env-file flags as needed.
+// This is the single source of truth for generating compose command flags.
+func BuildDockerComposeCommand(baseCmd string, profile *ComposeProfile) string {
+	cmd := baseCmd
+	if profile == nil {
+		return cmd
+	}
+	if profile.ProjectName != "" {
+		cmd += " -p " + profile.ProjectName
+	}
+	for _, f := range profile.ComposeFiles {
+		cmd += " -f " + f
+	}
+	for _, ef := range profile.EnvFiles {
+		cmd += " --env-file " + ef
+	}
+	return cmd
+}
+
+// GetProfileWorkingDir returns the working directory for the active profile.
+// Returns empty string if no profile or no working directory is set.
+func (c *UserConfig) GetProfileWorkingDir() string {
+	if c.ActiveProfile == "" {
+		return ""
+	}
+	profile := c.ComposeProfiles[c.ActiveProfile]
+	if profile == nil {
+		return ""
+	}
+	return profile.WorkingDir
 }

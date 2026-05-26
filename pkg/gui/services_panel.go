@@ -53,14 +53,7 @@ func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
 				if service.Container == nil {
 					return "services-" + service.ID
 				}
-				// Use StartedAt from docker inspect if available — it only changes
-				// on actual container restart, unlike Status which ticks over time.
-				// Fall back to State if inspect data hasn't loaded yet.
-				c := service.Container
-				if c.DetailsLoaded() && c.Details.State != nil && c.Details.State.StartedAt != "" {
-					return "services-" + service.ID + "-" + c.ID + "-" + c.Details.State.StartedAt
-				}
-				return "services-" + service.ID + "-" + c.ID + "-" + string(c.Container.State)
+				return "services-" + service.ID + "-" + service.Container.ID + "-" + service.Container.Container.State
 			},
 		},
 		ListPanel: panels.ListPanel[*commands.Service]{

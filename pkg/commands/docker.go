@@ -48,6 +48,13 @@ type DockerCommand struct {
 	ServiceMutex     deadlock.Mutex
 
 	Closers []io.Closer
+
+	// ActiveProfile is the currently active compose profile (nil if none).
+	ActiveProfile *config.ComposeProfile
+
+	// originalDockerCompose stores the base docker compose command before any
+	// profile was applied, so we can restore it when switching profiles.
+	originalDockerCompose string
 }
 
 var _ io.Closer = &DockerCommand{}
@@ -75,10 +82,16 @@ func (c *DockerCommand) NewCommandObject(obj CommandObject) CommandObject {
 
 	// When operating on a specific project, include -p flag so that
 	// docker compose targets the correct project.
-	if obj.Service != nil && obj.Service.ProjectName != "" {
-		defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Service.ProjectName)
-	} else if obj.Project != nil && obj.Project.Name != "" {
-		defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Project.Name)
+	// NOTE: If an active profile is set, the -p flag is already included
+	// in DockerCompose via BuildDockerComposeCommand. We only need to add
+	// it here when targeting a different project than the active profile.
+	hasProjectFlag := strings.Contains(defaultObj.DockerCompose, " -p ")
+	if !hasProjectFlag {
+		if obj.Service != nil && obj.Service.ProjectName != "" {
+			defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Service.ProjectName)
+		} else if obj.Project != nil && obj.Project.Name != "" {
+			defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Project.Name)
+		}
 	}
 
 	return defaultObj
@@ -162,6 +175,17 @@ func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.Translat
 		dockerCommand.LocalProjectName = config.ProjectName
 	}
 
+	// Store the original docker compose command so we can rebuild it
+	// when switching profiles.
+	dockerCommand.originalDockerCompose = config.UserConfig.CommandTemplates.DockerCompose
+
+	// Apply the active profile if one is set.
+	if config.UserConfig.ActiveProfile != "" {
+		if profile := config.GetComposeProfile(config.UserConfig.ActiveProfile); profile != nil {
+			dockerCommand.applyProfile(profile)
+		}
+	}
+
 	return dockerCommand, nil
 }
 
@@ -170,7 +194,88 @@ func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.Translat
 // because the user passed -p. When false, the project/services panels are
 // hidden and all containers are shown in a flat list.
 func (c *DockerCommand) IsProjectScoped() bool {
-	return c.InDockerComposeProject || c.Config.ProjectName != ""
+	return c.InDockerComposeProject || c.Config.ProjectName != "" || (c.ActiveProfile != nil && c.ActiveProfile.ProjectName != "")
+}
+
+// applyProfile applies a compose profile to the docker command, updating the
+// DockerCompose template, LocalProjectName, working directory, and env vars.
+func (c *DockerCommand) applyProfile(profile *config.ComposeProfile) {
+	c.ActiveProfile = profile
+
+	// Build the complete execution context from the profile.
+	// This is the single source of truth for all compose command execution.
+	execCtx, err := config.BuildComposeExecutionContext(
+		c.originalDockerCompose, profile,
+	)
+	if err != nil {
+		c.Log.Warnf("Failed to build compose execution context: %v", err)
+		// Fall back to just building the command without env vars
+		c.Config.UserConfig.CommandTemplates.DockerCompose = config.BuildDockerComposeCommand(
+			c.originalDockerCompose, profile,
+		)
+	} else {
+		c.Config.UserConfig.CommandTemplates.DockerCompose = execCtx.Command
+		// Set the execution context (working directory + env vars) on OSCommand
+		c.OSCommand.SetExecutionContext(execCtx.WorkingDir, execCtx.EnvVars)
+	}
+
+	// Update LocalProjectName from the profile if set.
+	if profile.ProjectName != "" {
+		c.LocalProjectName = profile.ProjectName
+	}
+}
+
+// SwitchProfile switches to the profile with the given name. Returns an error
+// if the profile doesn't exist. Passing an empty string clears the active
+// profile and restores the original docker compose command.
+func (c *DockerCommand) SwitchProfile(name string) error {
+	if name == "" {
+		c.ActiveProfile = nil
+		c.Config.UserConfig.CommandTemplates.DockerCompose = c.originalDockerCompose
+		c.LocalProjectName = ""
+		c.OSCommand.ClearExecutionContext()
+		if err := c.Config.SetActiveProfile(""); err != nil {
+			return err
+		}
+		return nil
+	}
+
+	profile := c.Config.GetComposeProfile(name)
+	if profile == nil {
+		return fmt.Errorf("profile '%s' not found", name)
+	}
+
+	// Clear previous execution context before applying new profile
+	c.OSCommand.ClearExecutionContext()
+	c.applyProfile(profile)
+	return c.Config.SetActiveProfile(name)
+}
+
+// CreateProfileFromCurrent creates a new profile from the current settings.
+func (c *DockerCommand) CreateProfileFromCurrent(name string, composeFiles []string, envFiles []string, workingDir string) error {
+	profile := &config.ComposeProfile{
+		Name:         name,
+		ProjectName:  c.LocalProjectName,
+		ComposeFiles: composeFiles,
+		EnvFiles:     envFiles,
+		WorkingDir:   workingDir,
+	}
+	return c.Config.SaveComposeProfile(profile)
+}
+
+// DeleteProfile deletes the profile with the given name.
+func (c *DockerCommand) DeleteProfile(name string) error {
+	if c.ActiveProfile != nil && c.ActiveProfile.Name == name {
+		// If we're deleting the active profile, clear it first.
+		c.ActiveProfile = nil
+		c.Config.UserConfig.CommandTemplates.DockerCompose = c.originalDockerCompose
+	}
+	return c.Config.DeleteComposeProfile(name)
+}
+
+// HasProfiles returns true if any compose profiles are saved.
+func (c *DockerCommand) HasProfiles() bool {
+	return len(c.Config.GetComposeProfiles()) > 0
 }
 
 func (c *DockerCommand) setDockerComposeCommand(config *config.AppConfig) {
@@ -236,7 +341,9 @@ func (c *DockerCommand) RefreshContainersAndServices(currentContainers []*Contai
 	services := c.GetServicesFromContainers(containers)
 
 	var composeServices []*Service
-	if c.InDockerComposeProject {
+	// Allow getting compose services if we're in a compose project directory
+	// or if an active profile is set.
+	if c.InDockerComposeProject || c.ActiveProfile != nil {
 		composeServices, err = c.GetServices()
 		if err != nil {
 			c.Log.Warn("Failed to get compose services: " + err.Error())
@@ -247,7 +354,7 @@ func (c *DockerCommand) RefreshContainersAndServices(currentContainers []*Contai
 	// mergeServices needs it. We match compose service names against container
 	// labels to handle cases where the project name differs from the directory
 	// name (e.g. a `name:` directive in the compose file).
-	if c.LocalProjectName == "" && c.InDockerComposeProject && composeServices != nil {
+	if c.LocalProjectName == "" && (c.InDockerComposeProject || c.ActiveProfile != nil) && composeServices != nil {
 		for _, ctr := range containers {
 			if ctr.ProjectName == "" || ctr.ServiceName == "" {
 				continue
@@ -262,9 +369,13 @@ func (c *DockerCommand) RefreshContainersAndServices(currentContainers []*Contai
 				break
 			}
 		}
-		// Fall back to directory name
-		if c.LocalProjectName == "" && c.Config.ProjectDir != "" {
-			c.LocalProjectName = filepath.Base(c.Config.ProjectDir)
+		// Fall back to directory name (if available) or profile's project name
+		if c.LocalProjectName == "" {
+			if c.ActiveProfile != nil && c.ActiveProfile.ProjectName != "" {
+				c.LocalProjectName = c.ActiveProfile.ProjectName
+			} else if c.Config.ProjectDir != "" {
+				c.LocalProjectName = filepath.Base(c.Config.ProjectDir)
+			}
 		}
 	}
 
@@ -431,13 +542,20 @@ func (c *DockerCommand) GetContainers(existingContainers []*Container) ([]*Conta
 
 // GetServices gets services
 func (c *DockerCommand) GetServices() ([]*Service, error) {
-	if !c.InDockerComposeProject {
+	// Allow getting services if we're either in a compose project directory
+	// or if an active profile is set (even if outside a compose directory).
+	if !c.InDockerComposeProject && c.ActiveProfile == nil {
 		return nil, nil
 	}
 
 	composeCommand := c.Config.UserConfig.CommandTemplates.DockerCompose
 	output, err := c.OSCommand.RunCommandWithOutput(fmt.Sprintf("%s config --services", composeCommand))
 	if err != nil {
+		// If we're using a profile but the command failed, log the error
+		// but don't crash - the user may have an invalid profile.
+		if c.ActiveProfile != nil {
+			c.Log.Warnf("Failed to get services for profile '%s': %v", c.ActiveProfile.Name, err)
+		}
 		return nil, err
 	}
 

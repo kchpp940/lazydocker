@@ -63,15 +63,12 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 				}
 			},
 			GetItemContextCacheKey: func(container *commands.Container) string {
-				// Use StartedAt (from docker inspect) if available, since it only changes
-				// when the container actually restarts, unlike Status which changes over
-				// time (e.g., "Up 2 minutes" → "Up 3 minutes"). StartedAt is stable
-				// across normal refreshes. Fall back to State if inspect data hasn't
-				// loaded yet.
-				if container.DetailsLoaded() && container.Details.State != nil && container.Details.State.StartedAt != "" {
-					return "containers-" + container.ID + "-" + container.Details.State.StartedAt
-				}
-				return "containers-" + container.ID + "-" + string(container.Container.State)
+				// Including the container state in the cache key so that if the container
+				// restarts we re-read the logs. In the past we've had some glitchiness
+				// where a container restarts but the new logs don't get read.
+				// Note that this might be jarring if we have a lot of logs and the container
+				// restarts a lot, so let's keep an eye on it.
+				return "containers-" + container.ID + "-" + container.Container.State
 			},
 		},
 		ListPanel: panels.ListPanel[*commands.Container]{

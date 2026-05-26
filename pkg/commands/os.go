@@ -31,11 +31,36 @@ type Platform struct {
 
 // OSCommand holds all the os commands
 type OSCommand struct {
-	Log      *logrus.Entry
-	Platform *Platform
-	Config   *config.AppConfig
-	command  func(string, ...string) *exec.Cmd
-	getenv   func(string) string
+	Log        *logrus.Entry
+	Platform   *Platform
+	Config     *config.AppConfig
+	command    func(string, ...string) *exec.Cmd
+	getenv     func(string) string
+	WorkingDir string            // Working directory for commands (used by compose profiles)
+	EnvVars    map[string]string // Environment variables from profile env files
+}
+
+// SetExecutionContext sets the working directory and environment variables
+// for command execution. This is used when switching compose profiles.
+func (c *OSCommand) SetExecutionContext(workingDir string, envVars map[string]string) {
+	c.WorkingDir = workingDir
+	c.EnvVars = envVars
+}
+
+// ClearExecutionContext clears the execution context.
+func (c *OSCommand) ClearExecutionContext() {
+	c.WorkingDir = ""
+	c.EnvVars = nil
+}
+
+// GetEnvVars returns the environment variables to use for command execution.
+// It merges profile env vars with system environment variables.
+func (c *OSCommand) GetEnvVars() []string {
+	env := os.Environ()
+	for k, v := range c.EnvVars {
+		env = append(env, fmt.Sprintf("%s=%s", k, v))
+	}
+	return env
 }
 
 // NewOSCommand os command runner
@@ -98,7 +123,10 @@ func (c *OSCommand) ExecutableFromStringContext(ctx context.Context, commandStr 
 
 func (c *OSCommand) NewCmd(cmdName string, commandArgs ...string) *exec.Cmd {
 	cmd := c.command(cmdName, commandArgs...)
-	cmd.Env = os.Environ()
+	cmd.Env = c.GetEnvVars()
+	if c.WorkingDir != "" {
+		cmd.Dir = c.WorkingDir
+	}
 	return cmd
 }
 
@@ -372,27 +400,4 @@ func (c *OSCommand) Kill(cmd *exec.Cmd) error {
 // PrepareForChildren sets Setpgid to true on the cmd, so that when we run it as a subprocess, we can kill its group rather than the process itself. This is because some commands, like `docker-compose logs` spawn multiple children processes, and killing the parent process isn't sufficient for killing those child processes. We set the group id here, and then in subprocess.go we check if the group id is set and if so, we kill the whole group rather than just the one process.
 func (c *OSCommand) PrepareForChildren(cmd *exec.Cmd) {
 	kill.PrepareForChildren(cmd)
-}
-
-// CopyToClipboard copies text to the system clipboard
-func (c *OSCommand) CopyToClipboard(text string) error {
-	var cmd *exec.Cmd
-
-	switch c.Platform.os {
-	case "darwin":
-		cmd = c.NewCmd("pbcopy")
-	case "linux":
-		if c.getenv("WAYLAND_DISPLAY") != "" {
-			cmd = c.NewCmd("wl-copy")
-		} else {
-			cmd = c.NewCmd("xclip", "-selection", "clipboard")
-		}
-	case "windows":
-		cmd = c.NewCmd("clip")
-	default:
-		return errors.New("unsupported platform for clipboard")
-	}
-
-	cmd.Stdin = strings.NewReader(text)
-	return cmd.Run()
 }

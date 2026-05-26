@@ -78,8 +78,6 @@ type IGui interface {
 	Update(func() error)
 
 	QueueTask(f func(ctx context.Context)) error
-
-	RestoreLogViewState()
 }
 
 func (self *SideListPanel[T]) HandleClick() error {
@@ -136,22 +134,17 @@ func (self *SideListPanel[T]) renderContext(item T) error {
 	}
 
 	key := self.ContextState.GetCurrentContextKey(item)
-	needsRefresh := self.Gui.ShouldRefresh(key)
-
-	if needsRefresh {
-		mainView := self.Gui.GetMainView()
-		mainView.Tabs = self.ContextState.GetMainTabTitles()
-		mainView.TabIndex = self.ContextState.mainTabIdx
-
-		task := self.ContextState.GetCurrentMainTab().Render(item)
-
-		if err := self.Gui.QueueTask(task); err != nil {
-			return err
-		}
+	if !self.Gui.ShouldRefresh(key) {
+		return nil
 	}
 
-	self.Gui.RestoreLogViewState()
-	return nil
+	mainView := self.Gui.GetMainView()
+	mainView.Tabs = self.ContextState.GetMainTabTitles()
+	mainView.TabIndex = self.ContextState.mainTabIdx
+
+	task := self.ContextState.GetCurrentMainTab().Render(item)
+
+	return self.Gui.QueueTask(task)
 }
 
 func (self *SideListPanel[T]) GetSelectedItem() (T, error) {
