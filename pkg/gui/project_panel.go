@@ -10,14 +10,30 @@ import (
 	"github.com/jesseduffield/lazydocker/pkg/commands"
 	"github.com/jesseduffield/lazydocker/pkg/gui/panels"
 	"github.com/jesseduffield/lazydocker/pkg/gui/presentation"
+	"github.com/jesseduffield/lazydocker/pkg/gui/types"
 	"github.com/jesseduffield/lazydocker/pkg/tasks"
 	"github.com/jesseduffield/lazydocker/pkg/utils"
 	"github.com/jesseduffield/yaml"
+	"github.com/samber/lo"
 )
 
 func (gui *Gui) getProjectPanel() *panels.SideListPanel[*commands.Project] {
-	return &panels.SideListPanel[*commands.Project]{
-		ContextState: &panels.ContextState[*commands.Project]{
+	return panels.NewSideListPanel(
+		gui.intoInterface(),
+		gui.Views.Project,
+		panels.ResourcePanelConfig[*commands.Project]{
+			Sort: func(a *commands.Project, b *commands.Project) bool {
+				return a.Name < b.Name
+			},
+			GetTableCells: presentation.GetProjectDisplayStrings,
+			OnSelect: func(project *commands.Project) error {
+				// When a different project is selected, re-filter services and
+				// containers to show only those belonging to the selected project.
+				return gui.renderContainersAndServices()
+			},
+			Hide: func() bool {
+				return !gui.DockerCommand.IsProjectScoped()
+			},
 			GetMainTabs: func() []panels.MainTab[*commands.Project] {
 				return []panels.MainTab[*commands.Project]{
 					{
@@ -40,28 +56,53 @@ func (gui *Gui) getProjectPanel() *panels.SideListPanel[*commands.Project] {
 			GetItemContextCacheKey: func(project *commands.Project) string {
 				return "projects-" + project.Name
 			},
-		},
+			DownMenuItems: func(project *commands.Project) []*types.MenuItem {
+				downCommand := utils.ApplyTemplate(
+					gui.Config.UserConfig.CommandTemplates.Down,
+					gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project}),
+				)
 
-		ListPanel: panels.ListPanel[*commands.Project]{
-			List: panels.NewFilteredList[*commands.Project](),
-			View: gui.Views.Project,
-		},
-		NoItemsMessage: "",
-		Gui:            gui.intoInterface(),
+				downWithVolumesCommand := utils.ApplyTemplate(
+					gui.Config.UserConfig.CommandTemplates.DownWithVolumes,
+					gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project}),
+				)
 
-		Sort: func(a *commands.Project, b *commands.Project) bool {
-			return a.Name < b.Name
+				options := []*commandOption{
+					{
+						description: gui.Tr.Down,
+						command:     downCommand,
+						onPress: func() error {
+							return gui.WithWaitingStatus(gui.Tr.DowningStatus, func() error {
+								if err := gui.OSCommand.RunCommand(downCommand); err != nil {
+									return gui.createErrorPanel(err.Error())
+								}
+								return nil
+							})
+						},
+					},
+					{
+						description: gui.Tr.DownWithVolumes,
+						command:     downWithVolumesCommand,
+						onPress: func() error {
+							return gui.WithWaitingStatus(gui.Tr.DowningStatus, func() error {
+								if err := gui.OSCommand.RunCommand(downWithVolumesCommand); err != nil {
+									return gui.createErrorPanel(err.Error())
+								}
+								return nil
+							})
+						},
+					},
+				}
+
+				return lo.Map(options, func(option *commandOption, _ int) *types.MenuItem {
+					return &types.MenuItem{
+						LabelColumns: option.getDisplayStrings(),
+						OnPress:      option.onPress,
+					}
+				})
+			},
 		},
-		GetTableCells: presentation.GetProjectDisplayStrings,
-		OnSelect: func(project *commands.Project) error {
-			// When a different project is selected, re-filter services and
-			// containers to show only those belonging to the selected project.
-			return gui.renderContainersAndServices()
-		},
-		Hide: func() bool {
-			return !gui.DockerCommand.IsProjectScoped()
-		},
-	}
+	)
 }
 
 func (gui *Gui) refreshProject() error {

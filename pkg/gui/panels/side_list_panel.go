@@ -7,6 +7,9 @@ import (
 
 	"github.com/go-errors/errors"
 	"github.com/jesseduffield/gocui"
+	"github.com/jesseduffield/lazydocker/pkg/commands"
+	"github.com/jesseduffield/lazydocker/pkg/config"
+	"github.com/jesseduffield/lazydocker/pkg/gui/types"
 	"github.com/jesseduffield/lazydocker/pkg/tasks"
 	"github.com/jesseduffield/lazydocker/pkg/utils"
 	"github.com/samber/lo"
@@ -25,6 +28,7 @@ type ISideListPanel interface {
 	HandleClick() error
 	HandlePrevMainTab() error
 	HandleNextMainTab() error
+	GetKeybindings() []PanelKeybinding
 }
 
 // list panel at the side of the screen that renders content to the main panel
@@ -62,6 +66,28 @@ type SideListPanel[T comparable] struct {
 
 	// This can be nil if you want to always show the panel
 	Hide func() bool
+
+	// Keybindings holds the resource-specific keybindings for this panel.
+	Keybindings []PanelKeybinding
+
+	// RemoveMenuItems builds the menu items for the "remove" action on a given
+	// item. Return nil to skip the menu.
+	RemoveMenuItems func(T) []*types.MenuItem
+
+	// RestartMenuItems builds the menu items for the "restart" action on a given
+	// item. Only relevant for services. Return nil to skip.
+	RestartMenuItems func(T) []*types.MenuItem
+
+	// DownMenuItems builds the menu items for the "down" action on a given
+	// item. Only relevant for services/projects. Return nil to skip.
+	DownMenuItems func(T) []*types.MenuItem
+
+	// GetCustomCommandContext builds the custom command context for the
+	// selected item.
+	GetCustomCommandContext func(T) (commands.CommandObject, []config.CustomCommand)
+
+	// GetBulkCommandContext builds the bulk command context.
+	GetBulkCommandContext func() (commands.CommandObject, []config.CustomCommand)
 }
 
 var _ ISideListPanel = &SideListPanel[int]{}
@@ -78,6 +104,10 @@ type IGui interface {
 	Update(func() error)
 
 	QueueTask(f func(ctx context.Context)) error
+
+	// ShowMenu displays a popup menu with the given title and items. If
+	// hideCancel is true, the "Cancel" option is omitted.
+	ShowMenu(title string, items []*types.MenuItem, hideCancel bool) error
 }
 
 func (self *SideListPanel[T]) HandleClick() error {

@@ -102,7 +102,15 @@ func (gui *Gui) Menu(opts CreateMenuOptions) error {
 	return gui.switchFocus(gui.Views.Menu)
 }
 
-// specific functions
+// ShowMenu implements panels.IGui.ShowMenu. It is a thin wrapper around
+// gui.Menu that avoids importing the gui package from panels.
+func (gui *Gui) ShowMenu(title string, items []*types.MenuItem, hideCancel bool) error {
+	return gui.Menu(CreateMenuOptions{
+		Title:      title,
+		Items:      items,
+		HideCancel: hideCancel,
+	})
+}
 
 func (gui *Gui) renderMenuOptions() error {
 	optionsMap := map[string]string{

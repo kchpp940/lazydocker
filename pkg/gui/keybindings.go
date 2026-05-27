@@ -187,80 +187,10 @@ func (gui *Gui) GetInitialKeybindings() []*Binding {
 		},
 		{
 			ViewName:    "containers",
-			Key:         'd',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleContainersRemoveMenu,
-			Description: gui.Tr.Remove,
-		},
-		{
-			ViewName:    "containers",
 			Key:         'e',
 			Modifier:    gocui.ModNone,
 			Handler:     gui.handleHideStoppedContainers,
 			Description: gui.Tr.HideStopped,
-		},
-		{
-			ViewName:    "containers",
-			Key:         'p',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleContainerPause,
-			Description: gui.Tr.Pause,
-		},
-		{
-			ViewName:    "containers",
-			Key:         's',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleContainerStop,
-			Description: gui.Tr.Stop,
-		},
-		{
-			ViewName:    "containers",
-			Key:         'r',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleContainerRestart,
-			Description: gui.Tr.Restart,
-		},
-		{
-			ViewName:    "containers",
-			Key:         'a',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleContainerAttach,
-			Description: gui.Tr.Attach,
-		},
-		{
-			ViewName:    "containers",
-			Key:         'm',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleContainerViewLogs,
-			Description: gui.Tr.ViewLogs,
-		},
-		{
-			ViewName:    "containers",
-			Key:         'E',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleContainersExecShell,
-			Description: gui.Tr.ExecShell,
-		},
-		{
-			ViewName:    "containers",
-			Key:         'c',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleContainersCustomCommand,
-			Description: gui.Tr.RunCustomCommand,
-		},
-		{
-			ViewName:    "containers",
-			Key:         'b',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleContainersBulkCommand,
-			Description: gui.Tr.ViewBulkCommands,
-		},
-		{
-			ViewName:    "containers",
-			Key:         'w',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleContainersOpenInBrowserCommand,
-			Description: gui.Tr.OpenInBrowser,
 		},
 		{
 			ViewName:    "services",
@@ -268,13 +198,6 @@ func (gui *Gui) GetInitialKeybindings() []*Binding {
 			Modifier:    gocui.ModNone,
 			Handler:     gui.handleServiceUp,
 			Description: gui.Tr.UpService,
-		},
-		{
-			ViewName:    "services",
-			Key:         'd',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleServiceRemoveMenu,
-			Description: gui.Tr.RemoveService,
 		},
 		{
 			ViewName:    "services",
@@ -334,27 +257,6 @@ func (gui *Gui) GetInitialKeybindings() []*Binding {
 		},
 		{
 			ViewName:    "services",
-			Key:         'R',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleServiceRestartMenu,
-			Description: gui.Tr.ViewRestartOptions,
-		},
-		{
-			ViewName:    "services",
-			Key:         'c',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleServicesCustomCommand,
-			Description: gui.Tr.RunCustomCommand,
-		},
-		{
-			ViewName:    "services",
-			Key:         'b',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleServicesBulkCommand,
-			Description: gui.Tr.ViewBulkCommands,
-		},
-		{
-			ViewName:    "services",
 			Key:         'E',
 			Modifier:    gocui.ModNone,
 			Handler:     gui.handleServicesExecShell,
@@ -366,69 +268,6 @@ func (gui *Gui) GetInitialKeybindings() []*Binding {
 			Modifier:    gocui.ModNone,
 			Handler:     gui.handleServicesOpenInBrowserCommand,
 			Description: gui.Tr.OpenInBrowser,
-		},
-		{
-			ViewName:    "images",
-			Key:         'c',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleImagesCustomCommand,
-			Description: gui.Tr.RunCustomCommand,
-		},
-		{
-			ViewName:    "images",
-			Key:         'd',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleImagesRemoveMenu,
-			Description: gui.Tr.RemoveImage,
-		},
-		{
-			ViewName:    "images",
-			Key:         'b',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleImagesBulkCommand,
-			Description: gui.Tr.ViewBulkCommands,
-		},
-		{
-			ViewName:    "volumes",
-			Key:         'c',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleVolumesCustomCommand,
-			Description: gui.Tr.RunCustomCommand,
-		},
-		{
-			ViewName:    "volumes",
-			Key:         'd',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleVolumesRemoveMenu,
-			Description: gui.Tr.RemoveVolume,
-		},
-		{
-			ViewName:    "volumes",
-			Key:         'b',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleVolumesBulkCommand,
-			Description: gui.Tr.ViewBulkCommands,
-		},
-		{
-			ViewName:    "networks",
-			Key:         'c',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleNetworksCustomCommand,
-			Description: gui.Tr.RunCustomCommand,
-		},
-		{
-			ViewName:    "networks",
-			Key:         'd',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleNetworksRemoveMenu,
-			Description: gui.Tr.RemoveNetwork,
-		},
-		{
-			ViewName:    "networks",
-			Key:         'b',
-			Modifier:    gocui.ModNone,
-			Handler:     gui.handleNetworksBulkCommand,
-			Description: gui.Tr.ViewBulkCommands,
 		},
 		{
 			ViewName:    "main",
@@ -583,6 +422,19 @@ func (gui *Gui) GetInitialKeybindings() []*Binding {
 				Modifier:    gocui.ModNone,
 				Handler:     wrappedHandler(gui.handleOpenFilter),
 				Description: gui.Tr.LcFilter,
+			})
+		}
+	}
+
+	for _, panel := range gui.allSidePanels() {
+		viewName := panel.GetView().Name()
+		for _, kb := range panel.GetKeybindings() {
+			bindings = append(bindings, &Binding{
+				ViewName:    viewName,
+				Key:         kb.Key,
+				Modifier:    kb.Modifier,
+				Handler:     kb.Handler,
+				Description: kb.Description,
 			})
 		}
 	}
