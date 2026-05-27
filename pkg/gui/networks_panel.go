@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"context"
 	"strconv"
 
 	"github.com/fatih/color"
@@ -17,18 +16,8 @@ import (
 )
 
 func (gui *Gui) getNetworksPanel() *panels.SideListPanel[*commands.Network] {
-	return panels.NewSideListPanel(
-		gui.intoInterface(),
-		gui.Views.Networks,
-		panels.ResourcePanelConfig[*commands.Network]{
-			NoItemsMessage: gui.Tr.NoNetworks,
-			// we're sorting these networks based on whether they have labels defined,
-			// because those are the ones you typically care about.
-			// Within that, we also sort them alphabetically
-			Sort: func(a *commands.Network, b *commands.Network) bool {
-				return a.Name < b.Name
-			},
-			GetTableCells: presentation.GetNetworkDisplayStrings,
+	return &panels.SideListPanel[*commands.Network]{
+		ContextState: &panels.ContextState[*commands.Network]{
 			GetMainTabs: func() []panels.MainTab[*commands.Network] {
 				return []panels.MainTab[*commands.Network]{
 					{
@@ -41,83 +30,25 @@ func (gui *Gui) getNetworksPanel() *panels.SideListPanel[*commands.Network] {
 			GetItemContextCacheKey: func(network *commands.Network) string {
 				return "networks-" + network.Name
 			},
-			Keybindings: []panels.PanelKeybinding{
-				{
-					Key:         'c',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleNetworksCustomCommand,
-					Description: gui.Tr.RunCustomCommand,
-				},
-				{
-					Key:         'd',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleNetworksRemoveMenu,
-					Description: gui.Tr.RemoveNetwork,
-				},
-				{
-					Key:         'b',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleNetworksBulkCommand,
-					Description: gui.Tr.ViewBulkCommands,
-				},
-			},
-			RemoveMenuItems: func(network *commands.Network) []*types.MenuItem {
-				type removeNetworkOption struct {
-					description string
-					command     string
-				}
-
-				options := []*removeNetworkOption{
-					{
-						description: gui.Tr.Remove,
-						command:     utils.WithShortSha("docker network rm " + network.Name),
-					},
-				}
-
-				return lo.Map(options, func(option *removeNetworkOption, _ int) *types.MenuItem {
-					return &types.MenuItem{
-						LabelColumns: []string{option.description, color.New(color.FgRed).Sprint(option.command)},
-						OnPress: func() error {
-							return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
-								if err := network.Remove(); err != nil {
-									return gui.createErrorPanel(err.Error())
-								}
-								return nil
-							})
-						},
-					}
-				})
-			},
-			GetCustomCommandContext: func(network *commands.Network) (commands.CommandObject, []config.CustomCommand) {
-				return gui.DockerCommand.NewCommandObject(commands.CommandObject{
-						Network: network,
-					}),
-					gui.Config.UserConfig.CustomCommands.Networks
-			},
-			GetBulkCommandContext: func() (commands.CommandObject, []config.CustomCommand) {
-				baseBulkCommands := []config.CustomCommand{
-					{
-						Name:             gui.Tr.PruneNetworks,
-						InternalFunction: gui.handlePruneNetworks,
-					},
-				}
-				return gui.DockerCommand.NewCommandObject(commands.CommandObject{}),
-					append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Networks...)
-			},
 		},
-	)
+		ListPanel: panels.ListPanel[*commands.Network]{
+			List: panels.NewFilteredList[*commands.Network](),
+			View: gui.Views.Networks,
+		},
+		NoItemsMessage: gui.Tr.NoNetworks,
+		Gui:            gui.intoInterface(),
+		// we're sorting these networks based on whether they have labels defined,
+		// because those are the ones you typically care about.
+		// Within that, we also sort them alphabetically
+		Sort: func(a *commands.Network, b *commands.Network) bool {
+			return a.Name < b.Name
+		},
+		GetTableCells: presentation.GetNetworkDisplayStrings,
+	}
 }
 
 func (gui *Gui) renderNetworkConfig(network *commands.Network) tasks.TaskFunc {
-	return gui.NewMainViewTask(MainViewTaskOpts{
-		TaskType:   MainViewTaskTypeOnce,
-		Autoscroll: false,
-		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-		ClearView:  true,
-		RenderFunc: func(ctx context.Context) (string, error) {
-			return gui.networkConfigStr(network), nil
-		},
-	})
+	return gui.NewSimpleRenderStringTask(func() string { return gui.networkConfigStr(network) })
 }
 
 func (gui *Gui) networkConfigStr(network *commands.Network) string {
@@ -163,13 +94,7 @@ func (gui *Gui) refreshStateNetworks() error {
 		return err
 	}
 
-	// Preserve the user's selected network across a refresh so the cursor does
-	// not jump back to the top of the list.
-	gui.Panels.Networks.SetItemsPreservingSelection(
-		networks,
-		func(n *commands.Network) string { return n.Name },
-		nil,
-	)
+	gui.Panels.Networks.SetItems(networks)
 
 	return nil
 }
@@ -180,9 +105,35 @@ func (gui *Gui) handleNetworksRemoveMenu(g *gocui.Gui, v *gocui.View) error {
 		return nil
 	}
 
+	type removeNetworkOption struct {
+		description string
+		command     string
+	}
+
+	options := []*removeNetworkOption{
+		{
+			description: gui.Tr.Remove,
+			command:     utils.WithShortSha("docker network rm " + network.Name),
+		},
+	}
+
+	menuItems := lo.Map(options, func(option *removeNetworkOption, _ int) *types.MenuItem {
+		return &types.MenuItem{
+			LabelColumns: []string{option.description, color.New(color.FgRed).Sprint(option.command)},
+			OnPress: func() error {
+				return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
+					if err := network.Remove(); err != nil {
+						return gui.createErrorPanel(err.Error())
+					}
+					return nil
+				})
+			},
+		}
+	})
+
 	return gui.Menu(CreateMenuOptions{
 		Title: "",
-		Items: gui.Panels.Networks.RemoveMenuItems(network),
+		Items: menuItems,
 	})
 }
 
@@ -204,13 +155,25 @@ func (gui *Gui) handleNetworksCustomCommand(g *gocui.Gui, v *gocui.View) error {
 		return nil
 	}
 
-	commandObject, customCommands := gui.Panels.Networks.GetCustomCommandContext(network)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
+		Network: network,
+	})
+
+	customCommands := gui.Config.UserConfig.CustomCommands.Networks
 
 	return gui.createCustomCommandMenu(customCommands, commandObject)
 }
 
 func (gui *Gui) handleNetworksBulkCommand(g *gocui.Gui, v *gocui.View) error {
-	commandObject, bulkCommands := gui.Panels.Networks.GetBulkCommandContext()
+	baseBulkCommands := []config.CustomCommand{
+		{
+			Name:             gui.Tr.PruneNetworks,
+			InternalFunction: gui.handlePruneNetworks,
+		},
+	}
+
+	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Networks...)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
 
 	return gui.createBulkCommandMenu(bulkCommands, commandObject)
 }

@@ -46,6 +46,7 @@ type DockerCommand struct {
 	ErrorChan        chan error
 	ContainerMutex   deadlock.Mutex
 	ServiceMutex     deadlock.Mutex
+	ActiveProfile    *config.ComposeProfile
 
 	Closers []io.Closer
 }
@@ -582,4 +583,46 @@ func determineDockerHost() (string, error) {
 	// ```
 	// In such scenario, we mimic the `docker` cli and try to connect to the "default docker host".
 	return defaultDockerHost, nil
+}
+
+func (c *DockerCommand) SwitchProfile(name string) error {
+	if name == "" {
+		c.ActiveProfile = nil
+		return c.Config.SetActiveProfile("")
+	}
+
+	profileList := c.Config.GetComposeProfiles()
+	profile, exists := profileList[name]
+	if !exists {
+		return fmt.Errorf("profile '%s' not found", name)
+	}
+
+	c.ActiveProfile = profile
+	if err := c.Config.SetActiveProfile(name); err != nil {
+		return err
+	}
+
+	c.applyActiveProfile()
+	return nil
+}
+
+func (c *DockerCommand) DeleteProfile(name string) error {
+	if err := c.Config.DeleteComposeProfile(name); err != nil {
+		return err
+	}
+
+	if c.ActiveProfile != nil && c.ActiveProfile.Name == name {
+		c.ActiveProfile = nil
+	}
+	return nil
+}
+
+func (c *DockerCommand) applyActiveProfile() {
+	if c.ActiveProfile == nil {
+		return
+	}
+
+	if c.ActiveProfile.ProjectName != "" {
+		c.LocalProjectName = c.ActiveProfile.ProjectName
+	}
 }

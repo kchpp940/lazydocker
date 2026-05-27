@@ -18,38 +18,8 @@ import (
 )
 
 func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
-	return panels.NewSideListPanel(
-		gui.intoInterface(),
-		gui.Views.Services,
-		panels.ResourcePanelConfig[*commands.Service]{
-			NoItemsMessage: gui.Tr.NoServices,
-			// sort services first by whether they have a linked container, and second by alphabetical order
-			Sort: func(a *commands.Service, b *commands.Service) bool {
-				if a.Container != nil && b.Container == nil {
-					return true
-				}
-
-				if a.Container == nil && b.Container != nil {
-					return false
-				}
-
-				return a.Name < b.Name
-			},
-			Filter: func(service *commands.Service) bool {
-				selectedProject := gui.getSelectedProjectName()
-				if selectedProject == "" {
-					// Before any project is selected (e.g. startup), default to
-					// the local project so we don't briefly flash all services.
-					selectedProject = gui.DockerCommand.LocalProjectName
-				}
-				if selectedProject == "" {
-					return true
-				}
-				return service.ProjectName == selectedProject
-			},
-			GetTableCells: func(service *commands.Service) []string {
-				return presentation.GetServiceDisplayStrings(&gui.Config.UserConfig.Gui, service)
-			},
+	return &panels.SideListPanel[*commands.Service]{
+		ContextState: &panels.ContextState[*commands.Service]{
 			GetMainTabs: func() []panels.MainTab[*commands.Service] {
 				return []panels.MainTab[*commands.Service]{
 					{
@@ -85,236 +55,49 @@ func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
 				}
 				return "services-" + service.ID + "-" + service.Container.ID + "-" + service.Container.Container.State
 			},
-			Hide: func() bool {
-				return !gui.DockerCommand.IsProjectScoped()
-			},
-			Keybindings: []panels.PanelKeybinding{
-				{
-					Key:         'd',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServiceRemoveMenu,
-					Description: gui.Tr.RemoveService,
-				},
-				{
-					Key:         's',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServiceStop,
-					Description: gui.Tr.Stop,
-				},
-				{
-					Key:         'p',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServicePause,
-					Description: gui.Tr.Pause,
-				},
-				{
-					Key:         'r',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServiceRestart,
-					Description: gui.Tr.Restart,
-				},
-				{
-					Key:         'S',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServiceStart,
-					Description: gui.Tr.Start,
-				},
-				{
-					Key:         'a',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServiceAttach,
-					Description: gui.Tr.Attach,
-				},
-				{
-					Key:         'm',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServiceRenderLogsToMain,
-					Description: gui.Tr.ViewLogs,
-				},
-				{
-					Key:         'U',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleProjectUp,
-					Description: gui.Tr.UpProject,
-				},
-				{
-					Key:         'D',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleProjectDown,
-					Description: gui.Tr.DownProject,
-				},
-				{
-					Key:         'R',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServiceRestartMenu,
-					Description: gui.Tr.ViewRestartOptions,
-				},
-				{
-					Key:         'c',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServicesCustomCommand,
-					Description: gui.Tr.RunCustomCommand,
-				},
-				{
-					Key:         'b',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServicesBulkCommand,
-					Description: gui.Tr.ViewBulkCommands,
-				},
-				{
-					Key:         'E',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServicesExecShell,
-					Description: gui.Tr.ExecShell,
-				},
-				{
-					Key:         'w',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleServicesOpenInBrowserCommand,
-					Description: gui.Tr.OpenInBrowser,
-				},
-			},
-			RemoveMenuItems: func(service *commands.Service) []*types.MenuItem {
-				composeCommand := gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}).DockerCompose
-
-				options := []*commandOption{
-					{
-						description: gui.Tr.Remove,
-						command:     fmt.Sprintf("%s rm --stop --force %s", composeCommand, service.Name),
-					},
-					{
-						description: gui.Tr.RemoveWithVolumes,
-						command:     fmt.Sprintf("%s rm --stop --force -v %s", composeCommand, service.Name),
-					},
-				}
-
-				return lo.Map(options, func(option *commandOption, _ int) *types.MenuItem {
-					return &types.MenuItem{
-						LabelColumns: option.getDisplayStrings(),
-						OnPress: func() error {
-							return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
-								if err := gui.OSCommand.RunCommand(option.command); err != nil {
-									return gui.createErrorPanel(err.Error())
-								}
-
-								return nil
-							})
-						},
-					}
-				})
-			},
-			RestartMenuItems: func(service *commands.Service) []*types.MenuItem {
-				rebuildCommand := utils.ApplyTemplate(
-					gui.Config.UserConfig.CommandTemplates.RebuildService,
-					gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
-				)
-
-				recreateCommand := utils.ApplyTemplate(
-					gui.Config.UserConfig.CommandTemplates.RecreateService,
-					gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
-				)
-
-				options := []*commandOption{
-					{
-						description: gui.Tr.Restart,
-						command: utils.ApplyTemplate(
-							gui.Config.UserConfig.CommandTemplates.RestartService,
-							gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
-						),
-						onPress: func() error {
-							return gui.WithWaitingStatus(gui.Tr.RestartingStatus, func() error {
-								if err := service.Restart(); err != nil {
-									return gui.createErrorPanel(err.Error())
-								}
-								return nil
-							})
-						},
-					},
-					{
-						description: gui.Tr.Recreate,
-						command: utils.ApplyTemplate(
-							gui.Config.UserConfig.CommandTemplates.RecreateService,
-							gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
-						),
-						onPress: func() error {
-							return gui.WithWaitingStatus(gui.Tr.RestartingStatus, func() error {
-								if err := gui.OSCommand.RunCommand(recreateCommand); err != nil {
-									return gui.createErrorPanel(err.Error())
-								}
-								return nil
-							})
-						},
-					},
-					{
-						description: gui.Tr.Rebuild,
-						command: utils.ApplyTemplate(
-							gui.Config.UserConfig.CommandTemplates.RebuildService,
-							gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
-						),
-						onPress: func() error {
-							return gui.runSubprocess(gui.OSCommand.RunCustomCommand(rebuildCommand))
-						},
-					},
-				}
-
-				return lo.Map(options, func(option *commandOption, _ int) *types.MenuItem {
-					return &types.MenuItem{
-						LabelColumns: option.getDisplayStrings(),
-						OnPress:      option.onPress,
-					}
-				})
-			},
-			GetCustomCommandContext: func(service *commands.Service) (commands.CommandObject, []config.CustomCommand) {
-				commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
-					Service:   service,
-					Container: service.Container,
-				})
-
-				var customCommands []config.CustomCommand
-
-				customServiceCommands := gui.Config.UserConfig.CustomCommands.Services
-				// we only include service commands if they have no serviceNames defined or if our service happens to be one of the serviceNames defined
-			L:
-				for _, cmd := range customServiceCommands {
-					if len(cmd.ServiceNames) == 0 {
-						customCommands = append(customCommands, cmd)
-						continue L
-					}
-					for _, serviceName := range cmd.ServiceNames {
-						if serviceName == service.Name {
-							// appending these to the top given they're more likely to be selected
-							customCommands = append([]config.CustomCommand{cmd}, customCommands...)
-							continue L
-						}
-					}
-				}
-
-				if service.Container != nil {
-					customCommands = append(customCommands, gui.Config.UserConfig.CustomCommands.Containers...)
-				}
-
-				return commandObject, customCommands
-			},
-			GetBulkCommandContext: func() (commands.CommandObject, []config.CustomCommand) {
-				project, _ := gui.Panels.Projects.GetSelectedItem()
-				return gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project}),
-					gui.Config.UserConfig.BulkCommands.Services
-			},
 		},
-	)
+		ListPanel: panels.ListPanel[*commands.Service]{
+			List: panels.NewFilteredList[*commands.Service](),
+			View: gui.Views.Services,
+		},
+		NoItemsMessage: gui.Tr.NoServices,
+		Gui:            gui.intoInterface(),
+		// sort services first by whether they have a linked container, and second by alphabetical order
+		Sort: func(a *commands.Service, b *commands.Service) bool {
+			if a.Container != nil && b.Container == nil {
+				return true
+			}
+
+			if a.Container == nil && b.Container != nil {
+				return false
+			}
+
+			return a.Name < b.Name
+		},
+		Filter: func(service *commands.Service) bool {
+			selectedProject := gui.getSelectedProjectName()
+			if selectedProject == "" {
+				// Before any project is selected (e.g. startup), default to
+				// the local project so we don't briefly flash all services.
+				selectedProject = gui.DockerCommand.LocalProjectName
+			}
+			if selectedProject == "" {
+				return true
+			}
+			return service.ProjectName == selectedProject
+		},
+		GetTableCells: func(service *commands.Service) []string {
+			return presentation.GetServiceDisplayStrings(&gui.Config.UserConfig.Gui, service)
+		},
+		Hide: func() bool {
+			return !gui.DockerCommand.IsProjectScoped()
+		},
+	}
 }
 
 func (gui *Gui) renderServiceContainerConfig(service *commands.Service) tasks.TaskFunc {
 	if service.Container == nil {
-		return gui.NewMainViewTask(MainViewTaskOpts{
-			TaskType:   MainViewTaskTypeOnce,
-			Autoscroll: false,
-			Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-			ClearView:  true,
-			RenderFunc: func(ctx context.Context) (string, error) {
-				return gui.Tr.NoContainer, nil
-			},
-		})
+		return gui.NewSimpleRenderStringTask(func() string { return gui.Tr.NoContainer })
 	}
 
 	return gui.renderContainerConfig(service.Container)
@@ -322,15 +105,7 @@ func (gui *Gui) renderServiceContainerConfig(service *commands.Service) tasks.Ta
 
 func (gui *Gui) renderServiceContainerEnv(service *commands.Service) tasks.TaskFunc {
 	if service.Container == nil {
-		return gui.NewMainViewTask(MainViewTaskOpts{
-			TaskType:   MainViewTaskTypeOnce,
-			Autoscroll: false,
-			Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-			ClearView:  true,
-			RenderFunc: func(ctx context.Context) (string, error) {
-				return gui.Tr.NoContainer, nil
-			},
-		})
+		return gui.NewSimpleRenderStringTask(func() string { return gui.Tr.NoContainer })
 	}
 
 	return gui.renderContainerEnv(service.Container)
@@ -338,46 +113,32 @@ func (gui *Gui) renderServiceContainerEnv(service *commands.Service) tasks.TaskF
 
 func (gui *Gui) renderServiceStats(service *commands.Service) tasks.TaskFunc {
 	if service.Container == nil {
-		return gui.NewMainViewTask(MainViewTaskOpts{
-			TaskType:   MainViewTaskTypeOnce,
-			Autoscroll: false,
-			Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-			ClearView:  true,
-			RenderFunc: func(ctx context.Context) (string, error) {
-				return gui.Tr.NoContainer, nil
-			},
-		})
+		return gui.NewSimpleRenderStringTask(func() string { return gui.Tr.NoContainer })
 	}
 
 	return gui.renderContainerStats(service.Container)
 }
 
 func (gui *Gui) renderServiceTop(service *commands.Service) tasks.TaskFunc {
-	return gui.NewMainViewTask(MainViewTaskOpts{
-		TaskType:   MainViewTaskTypeTicker,
-		Autoscroll: false,
-		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-		ClearView:  true,
-		TickerConfig: &MainViewTickerConfig{
-			Duration: time.Second,
-			RenderFunc: func(ctx context.Context, notifyStopped chan struct{}) (string, error) {
-				return service.RenderTop(ctx)
-			},
+	return gui.NewTickerTask(TickerTaskOpts{
+		Func: func(ctx context.Context, notifyStopped chan struct{}) {
+			contents, err := service.RenderTop(ctx)
+			if err != nil {
+				gui.RenderStringMain(err.Error())
+			}
+
+			gui.reRenderStringMain(contents)
 		},
+		Duration:   time.Second,
+		Before:     func(ctx context.Context) { gui.clearMainView() },
+		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+		Autoscroll: false,
 	})
 }
 
 func (gui *Gui) renderServiceLogs(service *commands.Service) tasks.TaskFunc {
 	if service.Container == nil {
-		return gui.NewMainViewTask(MainViewTaskOpts{
-			TaskType:   MainViewTaskTypeOnce,
-			Autoscroll: false,
-			Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-			ClearView:  true,
-			RenderFunc: func(ctx context.Context) (string, error) {
-				return gui.Tr.NoContainerForService, nil
-			},
-		})
+		return gui.NewSimpleRenderStringTask(func() string { return gui.Tr.NoContainerForService })
 	}
 
 	return gui.renderContainerLogsToMain(service.Container)
@@ -410,9 +171,37 @@ func (gui *Gui) handleServiceRemoveMenu(g *gocui.Gui, v *gocui.View) error {
 		return gui.createErrorPanel(gui.Tr.CannotManageNonLocalService)
 	}
 
+	composeCommand := gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}).DockerCompose
+
+	options := []*commandOption{
+		{
+			description: gui.Tr.Remove,
+			command:     fmt.Sprintf("%s rm --stop --force %s", composeCommand, service.Name),
+		},
+		{
+			description: gui.Tr.RemoveWithVolumes,
+			command:     fmt.Sprintf("%s rm --stop --force -v %s", composeCommand, service.Name),
+		},
+	}
+
+	menuItems := lo.Map(options, func(option *commandOption, _ int) *types.MenuItem {
+		return &types.MenuItem{
+			LabelColumns: option.getDisplayStrings(),
+			OnPress: func() error {
+				return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
+					if err := gui.OSCommand.RunCommand(option.command); err != nil {
+						return gui.createErrorPanel(err.Error())
+					}
+
+					return nil
+				})
+			},
+		}
+	})
+
 	return gui.Menu(CreateMenuOptions{
 		Title: "",
-		Items: gui.Panels.Services.RemoveMenuItems(service),
+		Items: menuItems,
 	})
 }
 
@@ -569,10 +358,53 @@ func (gui *Gui) handleProjectDown(g *gocui.Gui, v *gocui.View) error {
 	if project != nil && project.Name != gui.DockerCommand.LocalProjectName {
 		return gui.createErrorPanel(gui.Tr.CannotManageNonLocalService)
 	}
+	downCommand := utils.ApplyTemplate(
+		gui.Config.UserConfig.CommandTemplates.Down,
+		gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project}),
+	)
+
+	downWithVolumesCommand := utils.ApplyTemplate(
+		gui.Config.UserConfig.CommandTemplates.DownWithVolumes,
+		gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project}),
+	)
+
+	options := []*commandOption{
+		{
+			description: gui.Tr.Down,
+			command:     downCommand,
+			onPress: func() error {
+				return gui.WithWaitingStatus(gui.Tr.DowningStatus, func() error {
+					if err := gui.OSCommand.RunCommand(downCommand); err != nil {
+						return gui.createErrorPanel(err.Error())
+					}
+					return nil
+				})
+			},
+		},
+		{
+			description: gui.Tr.DownWithVolumes,
+			command:     downWithVolumesCommand,
+			onPress: func() error {
+				return gui.WithWaitingStatus(gui.Tr.DowningStatus, func() error {
+					if err := gui.OSCommand.RunCommand(downWithVolumesCommand); err != nil {
+						return gui.createErrorPanel(err.Error())
+					}
+					return nil
+				})
+			},
+		},
+	}
+
+	menuItems := lo.Map(options, func(option *commandOption, _ int) *types.MenuItem {
+		return &types.MenuItem{
+			LabelColumns: option.getDisplayStrings(),
+			OnPress:      option.onPress,
+		}
+	})
 
 	return gui.Menu(CreateMenuOptions{
 		Title: "",
-		Items: gui.Panels.Projects.DownMenuItems(project),
+		Items: menuItems,
 	})
 }
 
@@ -586,9 +418,69 @@ func (gui *Gui) handleServiceRestartMenu(g *gocui.Gui, v *gocui.View) error {
 		return gui.createErrorPanel(gui.Tr.CannotManageNonLocalService)
 	}
 
+	rebuildCommand := utils.ApplyTemplate(
+		gui.Config.UserConfig.CommandTemplates.RebuildService,
+		gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
+	)
+
+	recreateCommand := utils.ApplyTemplate(
+		gui.Config.UserConfig.CommandTemplates.RecreateService,
+		gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
+	)
+
+	options := []*commandOption{
+		{
+			description: gui.Tr.Restart,
+			command: utils.ApplyTemplate(
+				gui.Config.UserConfig.CommandTemplates.RestartService,
+				gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
+			),
+			onPress: func() error {
+				return gui.WithWaitingStatus(gui.Tr.RestartingStatus, func() error {
+					if err := service.Restart(); err != nil {
+						return gui.createErrorPanel(err.Error())
+					}
+					return nil
+				})
+			},
+		},
+		{
+			description: gui.Tr.Recreate,
+			command: utils.ApplyTemplate(
+				gui.Config.UserConfig.CommandTemplates.RecreateService,
+				gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
+			),
+			onPress: func() error {
+				return gui.WithWaitingStatus(gui.Tr.RestartingStatus, func() error {
+					if err := gui.OSCommand.RunCommand(recreateCommand); err != nil {
+						return gui.createErrorPanel(err.Error())
+					}
+					return nil
+				})
+			},
+		},
+		{
+			description: gui.Tr.Rebuild,
+			command: utils.ApplyTemplate(
+				gui.Config.UserConfig.CommandTemplates.RebuildService,
+				gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}),
+			),
+			onPress: func() error {
+				return gui.runSubprocess(gui.OSCommand.RunCustomCommand(rebuildCommand))
+			},
+		},
+	}
+
+	menuItems := lo.Map(options, func(option *commandOption, _ int) *types.MenuItem {
+		return &types.MenuItem{
+			LabelColumns: option.getDisplayStrings(),
+			OnPress:      option.onPress,
+		}
+	})
+
 	return gui.Menu(CreateMenuOptions{
 		Title: "",
-		Items: gui.Panels.Services.RestartMenuItems(service),
+		Items: menuItems,
 	})
 }
 
@@ -598,13 +490,41 @@ func (gui *Gui) handleServicesCustomCommand(g *gocui.Gui, v *gocui.View) error {
 		return nil
 	}
 
-	commandObject, customCommands := gui.Panels.Services.GetCustomCommandContext(service)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
+		Service:   service,
+		Container: service.Container,
+	})
+
+	var customCommands []config.CustomCommand
+
+	customServiceCommands := gui.Config.UserConfig.CustomCommands.Services
+	// we only include service commands if they have no serviceNames defined or if our service happens to be one of the serviceNames defined
+L:
+	for _, cmd := range customServiceCommands {
+		if len(cmd.ServiceNames) == 0 {
+			customCommands = append(customCommands, cmd)
+			continue L
+		}
+		for _, serviceName := range cmd.ServiceNames {
+			if serviceName == service.Name {
+				// appending these to the top given they're more likely to be selected
+				customCommands = append([]config.CustomCommand{cmd}, customCommands...)
+				continue L
+			}
+		}
+	}
+
+	if service.Container != nil {
+		customCommands = append(customCommands, gui.Config.UserConfig.CustomCommands.Containers...)
+	}
 
 	return gui.createCustomCommandMenu(customCommands, commandObject)
 }
 
 func (gui *Gui) handleServicesBulkCommand(g *gocui.Gui, v *gocui.View) error {
-	commandObject, bulkCommands := gui.Panels.Services.GetBulkCommandContext()
+	project, _ := gui.Panels.Projects.GetSelectedItem()
+	bulkCommands := gui.Config.UserConfig.BulkCommands.Services
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project})
 
 	return gui.createBulkCommandMenu(bulkCommands, commandObject)
 }

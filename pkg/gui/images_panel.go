@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -22,31 +21,8 @@ import (
 func (gui *Gui) getImagesPanel() *panels.SideListPanel[*commands.Image] {
 	noneLabel := "<none>"
 
-	return panels.NewSideListPanel(
-		gui.intoInterface(),
-		gui.Views.Images,
-		panels.ResourcePanelConfig[*commands.Image]{
-			NoItemsMessage: gui.Tr.NoImages,
-			Sort: func(a *commands.Image, b *commands.Image) bool {
-				if a.Name == noneLabel && b.Name != noneLabel {
-					return false
-				}
-
-				if a.Name != noneLabel && b.Name == noneLabel {
-					return true
-				}
-
-				if a.Name != b.Name {
-					return a.Name < b.Name
-				}
-
-				if a.Tag != b.Tag {
-					return a.Tag < b.Tag
-				}
-
-				return a.ID < b.ID
-			},
-			GetTableCells: presentation.GetImageDisplayStrings,
+	return &panels.SideListPanel[*commands.Image]{
+		ContextState: &panels.ContextState[*commands.Image]{
 			GetMainTabs: func() []panels.MainTab[*commands.Image] {
 				return []panels.MainTab[*commands.Image]{
 					{
@@ -59,103 +35,41 @@ func (gui *Gui) getImagesPanel() *panels.SideListPanel[*commands.Image] {
 			GetItemContextCacheKey: func(image *commands.Image) string {
 				return "images-" + image.ID
 			},
-			Keybindings: []panels.PanelKeybinding{
-				{
-					Key:         'c',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleImagesCustomCommand,
-					Description: gui.Tr.RunCustomCommand,
-				},
-				{
-					Key:         'd',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleImagesRemoveMenu,
-					Description: gui.Tr.RemoveImage,
-				},
-				{
-					Key:         'b',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleImagesBulkCommand,
-					Description: gui.Tr.ViewBulkCommands,
-				},
-			},
-			RemoveMenuItems: func(img *commands.Image) []*types.MenuItem {
-				type removeImageOption struct {
-					description   string
-					command       string
-					configOptions image.RemoveOptions
-				}
-
-				shortSha := img.ID[7:17]
-
-				options := []*removeImageOption{
-					{
-						description:   gui.Tr.Remove,
-						command:       "docker image rm " + shortSha,
-						configOptions: image.RemoveOptions{PruneChildren: true, Force: false},
-					},
-					{
-						description:   gui.Tr.RemoveWithoutPrune,
-						command:       "docker image rm --no-prune " + shortSha,
-						configOptions: image.RemoveOptions{PruneChildren: false, Force: false},
-					},
-					{
-						description:   gui.Tr.RemoveWithForce,
-						command:       "docker image rm --force " + shortSha,
-						configOptions: image.RemoveOptions{PruneChildren: true, Force: true},
-					},
-					{
-						description:   gui.Tr.RemoveWithoutPruneWithForce,
-						command:       "docker image rm --no-prune --force " + shortSha,
-						configOptions: image.RemoveOptions{PruneChildren: false, Force: true},
-					},
-				}
-
-				return lo.Map(options, func(option *removeImageOption, _ int) *types.MenuItem {
-					return &types.MenuItem{
-						LabelColumns: []string{
-							option.description,
-							color.New(color.FgRed).Sprint(option.command),
-						},
-						OnPress: func() error {
-							if err := img.Remove(option.configOptions); err != nil {
-								return gui.createErrorPanel(err.Error())
-							}
-
-							return nil
-						},
-					}
-				})
-			},
-			GetCustomCommandContext: func(img *commands.Image) (commands.CommandObject, []config.CustomCommand) {
-				return gui.DockerCommand.NewCommandObject(commands.CommandObject{
-						Image: img,
-					}),
-					gui.Config.UserConfig.CustomCommands.Images
-			},
-			GetBulkCommandContext: func() (commands.CommandObject, []config.CustomCommand) {
-				baseBulkCommands := []config.CustomCommand{
-					{
-						Name:             gui.Tr.PruneImages,
-						InternalFunction: gui.handlePruneImages,
-					},
-				}
-				return gui.DockerCommand.NewCommandObject(commands.CommandObject{}),
-					append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Images...)
-			},
 		},
-	)
+		ListPanel: panels.ListPanel[*commands.Image]{
+			List: panels.NewFilteredList[*commands.Image](),
+			View: gui.Views.Images,
+		},
+		NoItemsMessage: gui.Tr.NoImages,
+		Gui:            gui.intoInterface(),
+		Sort: func(a *commands.Image, b *commands.Image) bool {
+			if a.Name == noneLabel && b.Name != noneLabel {
+				return false
+			}
+
+			if a.Name != noneLabel && b.Name == noneLabel {
+				return true
+			}
+
+			if a.Name != b.Name {
+				return a.Name < b.Name
+			}
+
+			if a.Tag != b.Tag {
+				return a.Tag < b.Tag
+			}
+
+			return a.ID < b.ID
+		},
+		GetTableCells: presentation.GetImageDisplayStrings,
+	}
 }
 
 func (gui *Gui) renderImageConfigTask(image *commands.Image) tasks.TaskFunc {
-	return gui.NewMainViewTask(MainViewTaskOpts{
-		TaskType:   MainViewTaskTypeOnce,
-		Autoscroll: false,
-		Wrap:       false,
-		ClearView:  true,
-		RenderFunc: func(ctx context.Context) (string, error) {
-			return gui.imageConfigStr(image), nil
-		},
+	return gui.NewRenderStringTask(RenderStringTaskOpts{
+		GetStrContent: func() string { return gui.imageConfigStr(image) },
+		Autoscroll:    false,
+		Wrap:          false, // don't care what your config is this page is ugly without wrapping
 	})
 }
 
@@ -192,13 +106,7 @@ func (gui *Gui) refreshStateImages() error {
 		return err
 	}
 
-	// Preserve the user's selected image across a refresh so the cursor does
-	// not jump back to the top of the list.
-	gui.Panels.Images.SetItemsPreservingSelection(
-		images,
-		func(img *commands.Image) string { return img.ID },
-		nil,
-	)
+	gui.Panels.Images.SetItems(images)
 
 	return nil
 }
@@ -212,14 +120,62 @@ func (gui *Gui) FilterString(view *gocui.View) string {
 }
 
 func (gui *Gui) handleImagesRemoveMenu(g *gocui.Gui, v *gocui.View) error {
+	type removeImageOption struct {
+		description   string
+		command       string
+		configOptions image.RemoveOptions
+	}
+
 	img, err := gui.Panels.Images.GetSelectedItem()
 	if err != nil {
 		return nil
 	}
 
+	shortSha := img.ID[7:17]
+
+	// TODO: have a way of toggling in a menu instead of showing each permutation as a separate menu item
+	options := []*removeImageOption{
+		{
+			description:   gui.Tr.Remove,
+			command:       "docker image rm " + shortSha,
+			configOptions: image.RemoveOptions{PruneChildren: true, Force: false},
+		},
+		{
+			description:   gui.Tr.RemoveWithoutPrune,
+			command:       "docker image rm --no-prune " + shortSha,
+			configOptions: image.RemoveOptions{PruneChildren: false, Force: false},
+		},
+		{
+			description:   gui.Tr.RemoveWithForce,
+			command:       "docker image rm --force " + shortSha,
+			configOptions: image.RemoveOptions{PruneChildren: true, Force: true},
+		},
+		{
+			description:   gui.Tr.RemoveWithoutPruneWithForce,
+			command:       "docker image rm --no-prune --force " + shortSha,
+			configOptions: image.RemoveOptions{PruneChildren: false, Force: true},
+		},
+	}
+
+	menuItems := lo.Map(options, func(option *removeImageOption, _ int) *types.MenuItem {
+		return &types.MenuItem{
+			LabelColumns: []string{
+				option.description,
+				color.New(color.FgRed).Sprint(option.command),
+			},
+			OnPress: func() error {
+				if err := img.Remove(option.configOptions); err != nil {
+					return gui.createErrorPanel(err.Error())
+				}
+
+				return nil
+			},
+		}
+	})
+
 	return gui.Menu(CreateMenuOptions{
 		Title: "",
-		Items: gui.Panels.Images.RemoveMenuItems(img),
+		Items: menuItems,
 	})
 }
 
@@ -241,13 +197,25 @@ func (gui *Gui) handleImagesCustomCommand(g *gocui.Gui, v *gocui.View) error {
 		return nil
 	}
 
-	commandObject, customCommands := gui.Panels.Images.GetCustomCommandContext(img)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
+		Image: img,
+	})
+
+	customCommands := gui.Config.UserConfig.CustomCommands.Images
 
 	return gui.createCustomCommandMenu(customCommands, commandObject)
 }
 
 func (gui *Gui) handleImagesBulkCommand(g *gocui.Gui, v *gocui.View) error {
-	commandObject, bulkCommands := gui.Panels.Images.GetBulkCommandContext()
+	baseBulkCommands := []config.CustomCommand{
+		{
+			Name:             gui.Tr.PruneImages,
+			InternalFunction: gui.handlePruneImages,
+		},
+	}
+
+	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Images...)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
 
 	return gui.createBulkCommandMenu(bulkCommands, commandObject)
 }

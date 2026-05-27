@@ -31,53 +31,8 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 		})
 	}
 
-	return panels.NewSideListPanel(
-		gui.intoInterface(),
-		gui.Views.Containers,
-		panels.ResourcePanelConfig[*commands.Container]{
-			NoItemsMessage: gui.Tr.NoContainers,
-			// sortedContainers returns containers sorted by state if c.SortContainersByState is true (follows 1- running, 2- exited, 3- created)
-			// and sorted by name if c.SortContainersByState is false
-			Sort: func(a *commands.Container, b *commands.Container) bool {
-				return sortContainers(a, b, gui.Config.UserConfig.Gui.LegacySortContainers)
-			},
-			Filter: func(container *commands.Container) bool {
-				if !gui.State.ShowExitedContainers && container.Container.State == "exited" {
-					return false
-				}
-
-				// When project-scoped, apply project and standalone filtering.
-				// Otherwise all containers are shown in a flat list regardless
-				// of which compose project they belong to.
-				if gui.DockerCommand.IsProjectScoped() {
-					// This check must be inside the IsProjectScoped guard: when
-					// not project-scoped, services are still derived from container
-					// labels, so compose-managed containers from other projects
-					// would be incorrectly hidden.
-					//
-					// Note that this is O(N*M) time complexity where N is the number of services
-					// and M is the number of containers. We expect N to be small but M may be large,
-					// so we will need to keep an eye on this.
-					if !gui.Config.UserConfig.Gui.ShowAllContainers && !isStandaloneContainer(container) {
-						return false
-					}
-
-					// Filter by selected project. Containers with no project (truly
-					// standalone, not from any compose project) are always shown.
-					selectedProject := gui.getSelectedProjectName()
-					if selectedProject == "" {
-						selectedProject = gui.DockerCommand.LocalProjectName
-					}
-					if selectedProject != "" && container.ProjectName != "" && container.ProjectName != selectedProject {
-						return false
-					}
-				}
-
-				return true
-			},
-			GetTableCells: func(container *commands.Container) []string {
-				return presentation.GetContainerDisplayStrings(&gui.Config.UserConfig.Gui, container)
-			},
+	return &panels.SideListPanel[*commands.Container]{
+		ContextState: &panels.ContextState[*commands.Container]{
 			GetMainTabs: func() []panels.MainTab[*commands.Container] {
 				return []panels.MainTab[*commands.Container]{
 					{
@@ -115,122 +70,56 @@ func (gui *Gui) getContainersPanel() *panels.SideListPanel[*commands.Container] 
 				// restarts a lot, so let's keep an eye on it.
 				return "containers-" + container.ID + "-" + container.Container.State
 			},
-			Keybindings: []panels.PanelKeybinding{
-				{
-					Key:         'd',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleContainersRemoveMenu,
-					Description: gui.Tr.Remove,
-				},
-				{
-					Key:         'p',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleContainerPause,
-					Description: gui.Tr.Pause,
-				},
-				{
-					Key:         's',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleContainerStop,
-					Description: gui.Tr.Stop,
-				},
-				{
-					Key:         'r',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleContainerRestart,
-					Description: gui.Tr.Restart,
-				},
-				{
-					Key:         'a',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleContainerAttach,
-					Description: gui.Tr.Attach,
-				},
-				{
-					Key:         'm',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleContainerViewLogs,
-					Description: gui.Tr.ViewLogs,
-				},
-				{
-					Key:         'E',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleContainersExecShell,
-					Description: gui.Tr.ExecShell,
-				},
-				{
-					Key:         'c',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleContainersCustomCommand,
-					Description: gui.Tr.RunCustomCommand,
-				},
-				{
-					Key:         'b',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleContainersBulkCommand,
-					Description: gui.Tr.ViewBulkCommands,
-				},
-				{
-					Key:         'w',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleContainersOpenInBrowserCommand,
-					Description: gui.Tr.OpenInBrowser,
-				},
-			},
-			RemoveMenuItems: func(ctr *commands.Container) []*types.MenuItem {
-				handleMenuPress := func(configOptions container.RemoveOptions) error {
-					return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
-						if err := ctr.Remove(configOptions); err != nil {
-							if commands.HasErrorCode(err, commands.MustStopContainer) {
-								return gui.createConfirmationPanel(gui.Tr.Confirm, gui.Tr.MustForceToRemoveContainer, func(g *gocui.Gui, v *gocui.View) error {
-									return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
-										configOptions.Force = true
-										return ctr.Remove(configOptions)
-									})
-								}, nil)
-							}
-							return gui.createErrorPanel(err.Error())
-						}
-						return nil
-					})
-				}
-				return []*types.MenuItem{
-					{
-						LabelColumns: []string{gui.Tr.Remove, "docker rm " + ctr.ID[1:10]},
-						OnPress:      func() error { return handleMenuPress(container.RemoveOptions{}) },
-					},
-					{
-						LabelColumns: []string{gui.Tr.RemoveWithVolumes, "docker rm --volumes " + ctr.ID[1:10]},
-						OnPress:      func() error { return handleMenuPress(container.RemoveOptions{RemoveVolumes: true}) },
-					},
-				}
-			},
-			GetCustomCommandContext: func(ctr *commands.Container) (commands.CommandObject, []config.CustomCommand) {
-				return gui.DockerCommand.NewCommandObject(commands.CommandObject{
-						Container: ctr,
-					}),
-					gui.Config.UserConfig.CustomCommands.Containers
-			},
-			GetBulkCommandContext: func() (commands.CommandObject, []config.CustomCommand) {
-				baseBulkCommands := []config.CustomCommand{
-					{
-						Name:             gui.Tr.StopAllContainers,
-						InternalFunction: gui.handleStopContainers,
-					},
-					{
-						Name:             gui.Tr.RemoveAllContainers,
-						InternalFunction: gui.handleRemoveContainers,
-					},
-					{
-						Name:             gui.Tr.PruneContainers,
-						InternalFunction: gui.handlePruneContainers,
-					},
-				}
-				return gui.DockerCommand.NewCommandObject(commands.CommandObject{}),
-					append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Containers...)
-			},
 		},
-	)
+		ListPanel: panels.ListPanel[*commands.Container]{
+			List: panels.NewFilteredList[*commands.Container](),
+			View: gui.Views.Containers,
+		},
+		NoItemsMessage: gui.Tr.NoContainers,
+		Gui:            gui.intoInterface(),
+		// sortedContainers returns containers sorted by state if c.SortContainersByState is true (follows 1- running, 2- exited, 3- created)
+		// and sorted by name if c.SortContainersByState is false
+		Sort: func(a *commands.Container, b *commands.Container) bool {
+			return sortContainers(a, b, gui.Config.UserConfig.Gui.LegacySortContainers)
+		},
+		Filter: func(container *commands.Container) bool {
+			if !gui.State.ShowExitedContainers && container.Container.State == "exited" {
+				return false
+			}
+
+			// When project-scoped, apply project and standalone filtering.
+			// Otherwise all containers are shown in a flat list regardless
+			// of which compose project they belong to.
+			if gui.DockerCommand.IsProjectScoped() {
+				// This check must be inside the IsProjectScoped guard: when
+				// not project-scoped, services are still derived from container
+				// labels, so compose-managed containers from other projects
+				// would be incorrectly hidden.
+				//
+				// Note that this is O(N*M) time complexity where N is the number of services
+				// and M is the number of containers. We expect N to be small but M may be large,
+				// so we will need to keep an eye on this.
+				if !gui.Config.UserConfig.Gui.ShowAllContainers && !isStandaloneContainer(container) {
+					return false
+				}
+
+				// Filter by selected project. Containers with no project (truly
+				// standalone, not from any compose project) are always shown.
+				selectedProject := gui.getSelectedProjectName()
+				if selectedProject == "" {
+					selectedProject = gui.DockerCommand.LocalProjectName
+				}
+				if selectedProject != "" && container.ProjectName != "" && container.ProjectName != selectedProject {
+					return false
+				}
+			}
+
+			return true
+		},
+		GetTableCells: func(container *commands.Container) []string {
+			return presentation.GetContainerDisplayStrings(&gui.Config.UserConfig.Gui, container)
+		},
+	}
 }
 
 var containerStates = map[string]int{
@@ -254,15 +143,7 @@ func sortContainers(a *commands.Container, b *commands.Container, legacySort boo
 }
 
 func (gui *Gui) renderContainerEnv(container *commands.Container) tasks.TaskFunc {
-	return gui.NewMainViewTask(MainViewTaskOpts{
-		TaskType:   MainViewTaskTypeOnce,
-		Autoscroll: false,
-		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-		ClearView:  true,
-		RenderFunc: func(ctx context.Context) (string, error) {
-			return gui.containerEnv(container), nil
-		},
-	})
+	return gui.NewSimpleRenderStringTask(func() string { return gui.containerEnv(container) })
 }
 
 func (gui *Gui) containerEnv(container *commands.Container) string {
@@ -297,15 +178,7 @@ func (gui *Gui) containerEnv(container *commands.Container) string {
 }
 
 func (gui *Gui) renderContainerConfig(container *commands.Container) tasks.TaskFunc {
-	return gui.NewMainViewTask(MainViewTaskOpts{
-		TaskType:   MainViewTaskTypeOnce,
-		Autoscroll: false,
-		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-		ClearView:  true,
-		RenderFunc: func(ctx context.Context) (string, error) {
-			return gui.containerConfigStr(container), nil
-		},
-	})
+	return gui.NewSimpleRenderStringTask(func() string { return gui.containerConfigStr(container) })
 }
 
 func (gui *Gui) containerConfigStr(container *commands.Container) string {
@@ -359,32 +232,36 @@ func (gui *Gui) containerConfigStr(container *commands.Container) string {
 }
 
 func (gui *Gui) renderContainerStats(container *commands.Container) tasks.TaskFunc {
-	return gui.NewMainViewTask(MainViewTaskOpts{
-		TaskType:   MainViewTaskTypeTicker,
-		Autoscroll: false,
-		Wrap:       false,
-		ClearView:  true,
-		TickerConfig: &MainViewTickerConfig{
-			Duration: time.Second,
-			RenderFunc: func(ctx context.Context, notifyStopped chan struct{}) (string, error) {
-				return presentation.RenderStats(gui.Config.UserConfig, container, gui.Views.Main.Width())
-			},
+	return gui.NewTickerTask(TickerTaskOpts{
+		Func: func(ctx context.Context, notifyStopped chan struct{}) {
+			contents, err := presentation.RenderStats(gui.Config.UserConfig, container, gui.Views.Main.Width())
+			if err != nil {
+				_ = gui.createErrorPanel(err.Error())
+			}
+
+			gui.reRenderStringMain(contents)
 		},
+		Duration:   time.Second,
+		Before:     func(ctx context.Context) { gui.clearMainView() },
+		Wrap:       false, // wrapping looks bad here so we're overriding the config value
+		Autoscroll: false,
 	})
 }
 
 func (gui *Gui) renderContainerTop(container *commands.Container) tasks.TaskFunc {
-	return gui.NewMainViewTask(MainViewTaskOpts{
-		TaskType:   MainViewTaskTypeTicker,
-		Autoscroll: false,
-		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-		ClearView:  true,
-		TickerConfig: &MainViewTickerConfig{
-			Duration: time.Second,
-			RenderFunc: func(ctx context.Context, notifyStopped chan struct{}) (string, error) {
-				return container.RenderTop(ctx)
-			},
+	return gui.NewTickerTask(TickerTaskOpts{
+		Func: func(ctx context.Context, notifyStopped chan struct{}) {
+			contents, err := container.RenderTop(ctx)
+			if err != nil {
+				gui.RenderStringMain(err.Error())
+			}
+
+			gui.reRenderStringMain(contents)
 		},
+		Duration:   time.Second,
+		Before:     func(ctx context.Context) { gui.clearMainView() },
+		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+		Autoscroll: false,
 	})
 }
 
@@ -394,6 +271,10 @@ func (gui *Gui) refreshContainersAndServices() error {
 		return nil
 	}
 
+	// keep track of current service selected so that we can reposition our cursor if it moves position in the list
+	originalSelectedLineIdx := gui.Panels.Services.SelectedIdx
+	selectedService, isServiceSelected := gui.Panels.Services.List.TryGet(originalSelectedLineIdx)
+
 	containers, services, err := gui.DockerCommand.RefreshContainersAndServices(
 		gui.Panels.Containers.List.GetAllItems(),
 	)
@@ -401,16 +282,21 @@ func (gui *Gui) refreshContainersAndServices() error {
 		return err
 	}
 
-	// Keep the cursor on the same logical service across the refresh so the
-	// user's focus is preserved when data is reloaded. Containers do not need
-	// explicit selection restoration because SetItems is followed by a
-	// RerenderList, which will re-clamp the selection.
-	gui.Panels.Services.SetItemsPreservingSelection(
-		services,
-		func(s *commands.Service) string { return s.ID },
-		nil,
-	)
+	gui.Panels.Services.SetItems(services)
 	gui.Panels.Containers.SetItems(containers)
+
+	// see if our selected service has moved
+	if isServiceSelected {
+		for i, service := range gui.Panels.Services.List.GetItems() {
+			if service.ID == selectedService.ID {
+				if i == originalSelectedLineIdx {
+					break
+				}
+				gui.Panels.Services.SetSelectedLineIdx(i)
+				gui.Panels.Services.Refocus()
+			}
+		}
+	}
 
 	return gui.renderContainersAndServices()
 }
@@ -439,9 +325,37 @@ func (gui *Gui) handleContainersRemoveMenu(g *gocui.Gui, v *gocui.View) error {
 		return nil
 	}
 
+	handleMenuPress := func(configOptions container.RemoveOptions) error {
+		return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
+			if err := ctr.Remove(configOptions); err != nil {
+				if commands.HasErrorCode(err, commands.MustStopContainer) {
+					return gui.createConfirmationPanel(gui.Tr.Confirm, gui.Tr.MustForceToRemoveContainer, func(g *gocui.Gui, v *gocui.View) error {
+						return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
+							configOptions.Force = true
+							return ctr.Remove(configOptions)
+						})
+					}, nil)
+				}
+				return gui.createErrorPanel(err.Error())
+			}
+			return nil
+		})
+	}
+
+	menuItems := []*types.MenuItem{
+		{
+			LabelColumns: []string{gui.Tr.Remove, "docker rm " + ctr.ID[1:10]},
+			OnPress:      func() error { return handleMenuPress(container.RemoveOptions{}) },
+		},
+		{
+			LabelColumns: []string{gui.Tr.RemoveWithVolumes, "docker rm --volumes " + ctr.ID[1:10]},
+			OnPress:      func() error { return handleMenuPress(container.RemoveOptions{RemoveVolumes: true}) },
+		},
+	}
+
 	return gui.Menu(CreateMenuOptions{
 		Title: "",
-		Items: gui.Panels.Containers.RemoveMenuItems(ctr),
+		Items: menuItems,
 	})
 }
 
@@ -566,7 +480,11 @@ func (gui *Gui) handleContainersCustomCommand(g *gocui.Gui, v *gocui.View) error
 		return nil
 	}
 
-	commandObject, customCommands := gui.Panels.Containers.GetCustomCommandContext(ctr)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
+		Container: ctr,
+	})
+
+	customCommands := gui.Config.UserConfig.CustomCommands.Containers
 
 	return gui.createCustomCommandMenu(customCommands, commandObject)
 }
@@ -600,7 +518,23 @@ func (gui *Gui) handleRemoveContainers() error {
 }
 
 func (gui *Gui) handleContainersBulkCommand(g *gocui.Gui, v *gocui.View) error {
-	commandObject, bulkCommands := gui.Panels.Containers.GetBulkCommandContext()
+	baseBulkCommands := []config.CustomCommand{
+		{
+			Name:             gui.Tr.StopAllContainers,
+			InternalFunction: gui.handleStopContainers,
+		},
+		{
+			Name:             gui.Tr.RemoveAllContainers,
+			InternalFunction: gui.handleRemoveContainers,
+		},
+		{
+			Name:             gui.Tr.PruneContainers,
+			InternalFunction: gui.handlePruneContainers,
+		},
+	}
+
+	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Containers...)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
 
 	return gui.createBulkCommandMenu(bulkCommands, commandObject)
 }

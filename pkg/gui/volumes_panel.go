@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/fatih/color"
@@ -17,24 +16,8 @@ import (
 )
 
 func (gui *Gui) getVolumesPanel() *panels.SideListPanel[*commands.Volume] {
-	return panels.NewSideListPanel(
-		gui.intoInterface(),
-		gui.Views.Volumes,
-		panels.ResourcePanelConfig[*commands.Volume]{
-			NoItemsMessage: gui.Tr.NoVolumes,
-			// we're sorting these volumes based on whether they have labels defined,
-			// because those are the ones you typically care about.
-			// Within that, we also sort them alphabetically
-			Sort: func(a *commands.Volume, b *commands.Volume) bool {
-				if len(a.Volume.Labels) == 0 && len(b.Volume.Labels) > 0 {
-					return false
-				}
-				if len(a.Volume.Labels) > 0 && len(b.Volume.Labels) == 0 {
-					return true
-				}
-				return a.Name < b.Name
-			},
-			GetTableCells: presentation.GetVolumeDisplayStrings,
+	return &panels.SideListPanel[*commands.Volume]{
+		ContextState: &panels.ContextState[*commands.Volume]{
 			GetMainTabs: func() []panels.MainTab[*commands.Volume] {
 				return []panels.MainTab[*commands.Volume]{
 					{
@@ -47,90 +30,31 @@ func (gui *Gui) getVolumesPanel() *panels.SideListPanel[*commands.Volume] {
 			GetItemContextCacheKey: func(volume *commands.Volume) string {
 				return "volumes-" + volume.Name
 			},
-			Keybindings: []panels.PanelKeybinding{
-				{
-					Key:         'c',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleVolumesCustomCommand,
-					Description: gui.Tr.RunCustomCommand,
-				},
-				{
-					Key:         'd',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleVolumesRemoveMenu,
-					Description: gui.Tr.RemoveVolume,
-				},
-				{
-					Key:         'b',
-					Modifier:    gocui.ModNone,
-					Handler:     gui.handleVolumesBulkCommand,
-					Description: gui.Tr.ViewBulkCommands,
-				},
-			},
-			RemoveMenuItems: func(volume *commands.Volume) []*types.MenuItem {
-				type removeVolumeOption struct {
-					description string
-					command     string
-					force       bool
-				}
-
-				options := []*removeVolumeOption{
-					{
-						description: gui.Tr.Remove,
-						command:     utils.WithShortSha("docker volume rm " + volume.Name),
-						force:       false,
-					},
-					{
-						description: gui.Tr.ForceRemove,
-						command:     utils.WithShortSha("docker volume rm --force " + volume.Name),
-						force:       true,
-					},
-				}
-
-				return lo.Map(options, func(option *removeVolumeOption, _ int) *types.MenuItem {
-					return &types.MenuItem{
-						LabelColumns: []string{option.description, color.New(color.FgRed).Sprint(option.command)},
-						OnPress: func() error {
-							return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
-								if err := volume.Remove(option.force); err != nil {
-									return gui.createErrorPanel(err.Error())
-								}
-								return nil
-							})
-						},
-					}
-				})
-			},
-			GetCustomCommandContext: func(volume *commands.Volume) (commands.CommandObject, []config.CustomCommand) {
-				return gui.DockerCommand.NewCommandObject(commands.CommandObject{
-						Volume: volume,
-					}),
-					gui.Config.UserConfig.CustomCommands.Volumes
-			},
-			GetBulkCommandContext: func() (commands.CommandObject, []config.CustomCommand) {
-				baseBulkCommands := []config.CustomCommand{
-					{
-						Name:             gui.Tr.PruneVolumes,
-						InternalFunction: gui.handlePruneVolumes,
-					},
-				}
-				return gui.DockerCommand.NewCommandObject(commands.CommandObject{}),
-					append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Volumes...)
-			},
 		},
-	)
+		ListPanel: panels.ListPanel[*commands.Volume]{
+			List: panels.NewFilteredList[*commands.Volume](),
+			View: gui.Views.Volumes,
+		},
+		NoItemsMessage: gui.Tr.NoVolumes,
+		Gui:            gui.intoInterface(),
+		// we're sorting these volumes based on whether they have labels defined,
+		// because those are the ones you typically care about.
+		// Within that, we also sort them alphabetically
+		Sort: func(a *commands.Volume, b *commands.Volume) bool {
+			if len(a.Volume.Labels) == 0 && len(b.Volume.Labels) > 0 {
+				return false
+			}
+			if len(a.Volume.Labels) > 0 && len(b.Volume.Labels) == 0 {
+				return true
+			}
+			return a.Name < b.Name
+		},
+		GetTableCells: presentation.GetVolumeDisplayStrings,
+	}
 }
 
 func (gui *Gui) renderVolumeConfig(volume *commands.Volume) tasks.TaskFunc {
-	return gui.NewMainViewTask(MainViewTaskOpts{
-		TaskType:   MainViewTaskTypeOnce,
-		Autoscroll: false,
-		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-		ClearView:  true,
-		RenderFunc: func(ctx context.Context) (string, error) {
-			return gui.volumeConfigStr(volume), nil
-		},
-	})
+	return gui.NewSimpleRenderStringTask(func() string { return gui.volumeConfigStr(volume) })
 }
 
 func (gui *Gui) volumeConfigStr(volume *commands.Volume) string {
@@ -175,13 +99,7 @@ func (gui *Gui) refreshStateVolumes() error {
 		return err
 	}
 
-	// Preserve the user's selected volume across a refresh so the cursor does
-	// not jump back to the top of the list.
-	gui.Panels.Volumes.SetItemsPreservingSelection(
-		volumes,
-		func(v *commands.Volume) string { return v.Name },
-		nil,
-	)
+	gui.Panels.Volumes.SetItems(volumes)
 
 	return nil
 }
@@ -192,9 +110,42 @@ func (gui *Gui) handleVolumesRemoveMenu(g *gocui.Gui, v *gocui.View) error {
 		return nil
 	}
 
+	type removeVolumeOption struct {
+		description string
+		command     string
+		force       bool
+	}
+
+	options := []*removeVolumeOption{
+		{
+			description: gui.Tr.Remove,
+			command:     utils.WithShortSha("docker volume rm " + volume.Name),
+			force:       false,
+		},
+		{
+			description: gui.Tr.ForceRemove,
+			command:     utils.WithShortSha("docker volume rm --force " + volume.Name),
+			force:       true,
+		},
+	}
+
+	menuItems := lo.Map(options, func(option *removeVolumeOption, _ int) *types.MenuItem {
+		return &types.MenuItem{
+			LabelColumns: []string{option.description, color.New(color.FgRed).Sprint(option.command)},
+			OnPress: func() error {
+				return gui.WithWaitingStatus(gui.Tr.RemovingStatus, func() error {
+					if err := volume.Remove(option.force); err != nil {
+						return gui.createErrorPanel(err.Error())
+					}
+					return nil
+				})
+			},
+		}
+	})
+
 	return gui.Menu(CreateMenuOptions{
 		Title: "",
-		Items: gui.Panels.Volumes.RemoveMenuItems(volume),
+		Items: menuItems,
 	})
 }
 
@@ -216,13 +167,25 @@ func (gui *Gui) handleVolumesCustomCommand(g *gocui.Gui, v *gocui.View) error {
 		return nil
 	}
 
-	commandObject, customCommands := gui.Panels.Volumes.GetCustomCommandContext(volume)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{
+		Volume: volume,
+	})
+
+	customCommands := gui.Config.UserConfig.CustomCommands.Volumes
 
 	return gui.createCustomCommandMenu(customCommands, commandObject)
 }
 
 func (gui *Gui) handleVolumesBulkCommand(g *gocui.Gui, v *gocui.View) error {
-	commandObject, bulkCommands := gui.Panels.Volumes.GetBulkCommandContext()
+	baseBulkCommands := []config.CustomCommand{
+		{
+			Name:             gui.Tr.PruneVolumes,
+			InternalFunction: gui.handlePruneVolumes,
+		},
+	}
+
+	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Volumes...)
+	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
 
 	return gui.createBulkCommandMenu(bulkCommands, commandObject)
 }
