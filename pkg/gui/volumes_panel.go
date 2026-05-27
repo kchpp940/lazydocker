@@ -184,8 +184,16 @@ func (gui *Gui) handleVolumesBulkCommand(g *gocui.Gui, v *gocui.View) error {
 		},
 	}
 
-	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Volumes...)
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
+	selectedVolumes := gui.Panels.Volumes.ListPanel.GetSelectedItems()
+	commandObjects := make([]commands.CommandObject, 0, len(selectedVolumes))
+	for _, vol := range selectedVolumes {
+		commandObjects = append(commandObjects, gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Volume: vol,
+		}))
+	}
 
-	return gui.createBulkCommandMenu(bulkCommands, commandObject)
+	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Volumes...)
+	contexts := gui.BuildBulkCommandContexts(bulkCommands, commandObjects)
+
+	return gui.createCommandMenuFromContexts(contexts, gui.Tr.BulkCommandTitle, gui.Tr.RunningBulkCommandStatus)
 }

@@ -214,8 +214,16 @@ func (gui *Gui) handleImagesBulkCommand(g *gocui.Gui, v *gocui.View) error {
 		},
 	}
 
-	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Images...)
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
+	selectedImages := gui.Panels.Images.ListPanel.GetSelectedItems()
+	commandObjects := make([]commands.CommandObject, 0, len(selectedImages))
+	for _, img := range selectedImages {
+		commandObjects = append(commandObjects, gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Image: img,
+		}))
+	}
 
-	return gui.createBulkCommandMenu(bulkCommands, commandObject)
+	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Images...)
+	contexts := gui.BuildBulkCommandContexts(bulkCommands, commandObjects)
+
+	return gui.createCommandMenuFromContexts(contexts, gui.Tr.BulkCommandTitle, gui.Tr.RunningBulkCommandStatus)
 }

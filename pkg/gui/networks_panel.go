@@ -172,8 +172,16 @@ func (gui *Gui) handleNetworksBulkCommand(g *gocui.Gui, v *gocui.View) error {
 		},
 	}
 
-	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Networks...)
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
+	selectedNetworks := gui.Panels.Networks.ListPanel.GetSelectedItems()
+	commandObjects := make([]commands.CommandObject, 0, len(selectedNetworks))
+	for _, net := range selectedNetworks {
+		commandObjects = append(commandObjects, gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Network: net,
+		}))
+	}
 
-	return gui.createBulkCommandMenu(bulkCommands, commandObject)
+	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Networks...)
+	contexts := gui.BuildBulkCommandContexts(bulkCommands, commandObjects)
+
+	return gui.createCommandMenuFromContexts(contexts, gui.Tr.BulkCommandTitle, gui.Tr.RunningBulkCommandStatus)
 }

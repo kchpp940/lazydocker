@@ -533,10 +533,18 @@ func (gui *Gui) handleContainersBulkCommand(g *gocui.Gui, v *gocui.View) error {
 		},
 	}
 
-	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Containers...)
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{})
+	selectedContainers := gui.Panels.Containers.ListPanel.GetSelectedItems()
+	commandObjects := make([]commands.CommandObject, 0, len(selectedContainers))
+	for _, ctr := range selectedContainers {
+		commandObjects = append(commandObjects, gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Container: ctr,
+		}))
+	}
 
-	return gui.createBulkCommandMenu(bulkCommands, commandObject)
+	bulkCommands := append(baseBulkCommands, gui.Config.UserConfig.BulkCommands.Containers...)
+	contexts := gui.BuildBulkCommandContexts(bulkCommands, commandObjects)
+
+	return gui.createCommandMenuFromContexts(contexts, gui.Tr.BulkCommandTitle, gui.Tr.RunningBulkCommandStatus)
 }
 
 // Open first port in browser

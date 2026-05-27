@@ -496,23 +496,7 @@ func (gui *Gui) handleServicesCustomCommand(g *gocui.Gui, v *gocui.View) error {
 	})
 
 	var customCommands []config.CustomCommand
-
-	customServiceCommands := gui.Config.UserConfig.CustomCommands.Services
-	// we only include service commands if they have no serviceNames defined or if our service happens to be one of the serviceNames defined
-L:
-	for _, cmd := range customServiceCommands {
-		if len(cmd.ServiceNames) == 0 {
-			customCommands = append(customCommands, cmd)
-			continue L
-		}
-		for _, serviceName := range cmd.ServiceNames {
-			if serviceName == service.Name {
-				// appending these to the top given they're more likely to be selected
-				customCommands = append([]config.CustomCommand{cmd}, customCommands...)
-				continue L
-			}
-		}
-	}
+	customCommands = append(customCommands, gui.Config.UserConfig.CustomCommands.Services...)
 
 	if service.Container != nil {
 		customCommands = append(customCommands, gui.Config.UserConfig.CustomCommands.Containers...)
@@ -523,10 +507,21 @@ L:
 
 func (gui *Gui) handleServicesBulkCommand(g *gocui.Gui, v *gocui.View) error {
 	project, _ := gui.Panels.Projects.GetSelectedItem()
-	bulkCommands := gui.Config.UserConfig.BulkCommands.Services
-	commandObject := gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project})
 
-	return gui.createBulkCommandMenu(bulkCommands, commandObject)
+	selectedServices := gui.Panels.Services.ListPanel.GetSelectedItems()
+	commandObjects := make([]commands.CommandObject, 0, len(selectedServices))
+	for _, svc := range selectedServices {
+		commandObjects = append(commandObjects, gui.DockerCommand.NewCommandObject(commands.CommandObject{
+			Project:   project,
+			Service:   svc,
+			Container: svc.Container,
+		}))
+	}
+
+	bulkCommands := gui.Config.UserConfig.BulkCommands.Services
+	contexts := gui.BuildBulkCommandContexts(bulkCommands, commandObjects)
+
+	return gui.createCommandMenuFromContexts(contexts, gui.Tr.BulkCommandTitle, gui.Tr.RunningBulkCommandStatus)
 }
 
 func (gui *Gui) handleServicesExecShell(g *gocui.Gui, v *gocui.View) error {
