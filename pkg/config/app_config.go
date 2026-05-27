@@ -13,7 +13,6 @@
 package config
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -378,7 +377,6 @@ func GetDefaultConfig() UserConfig {
 			ExpandFocusedSidePanel:     false,
 			ScreenMode:                 "normal",
 			ContainerStatusHealthStyle: "long",
-			Border:                     "rounded",
 		},
 		ConfirmOnQuit: false,
 		Logs: LogsConfig{
@@ -613,13 +611,4 @@ func (c *AppConfig) WriteToUserConfig(updateConfig func(*UserConfig) error) erro
 // ConfigFilename returns the filename of the current config file
 func (c *AppConfig) ConfigFilename() string {
 	return filepath.Join(c.ConfigDir, "config.yml")
-}
-
-func SerializeConfig(config *UserConfig) (string, error) {
-	var buf bytes.Buffer
-	encoder := yaml.NewEncoder(&buf, yaml.IncludeOmitted)
-	if err := encoder.Encode(config); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
 }

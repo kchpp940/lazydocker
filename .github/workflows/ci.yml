@@ -87,12 +87,9 @@ jobs:
           key: ${{runner.os}}-go-${{hashFiles('**/go.sum')}}-build
           restore-keys: |
             ${{runner.os}}-go-
-      - name: Check Cheatsheet
+      - name: Check Generated Files
         run: |
-          go run scripts/cheatsheet/main.go check
-      - name: Check Config Sync
-        run: |
-          make config-check
+          go run scripts/generate/main.go check
       - name: Check Vendor Directory
         # ensure our vendor directory matches up with our go modules
         run: |

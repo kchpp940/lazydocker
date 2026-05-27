@@ -2,29 +2,24 @@ package main
 
 import (
 	"fmt"
-	"reflect"
-
-	"github.com/jesseduffield/lazydocker/pkg/i18n"
+	"os"
+	"os/exec"
 )
 
 func main() {
-	fmt.Println(getOutstandingTranslations())
-}
+	fmt.Fprintln(os.Stderr, "WARNING: This script is deprecated. Please use the unified generator instead:")
+	fmt.Fprintln(os.Stderr, "  go run scripts/generate/main.go generate i18n")
+	fmt.Fprintln(os.Stderr, "  go run scripts/generate/main.go check i18n")
+	fmt.Fprintln(os.Stderr, "Or use make targets:")
+	fmt.Fprintln(os.Stderr, "  make generate-i18n")
+	fmt.Fprintln(os.Stderr, "  make check-i18n")
+	fmt.Fprintln(os.Stderr)
 
-// adapted from https://github.com/a8m/reflect-examples#read-struct-tags
-func getOutstandingTranslations() string {
-	output := ""
-	for languageCode, translationSet := range i18n.GetTranslationSets() {
-		output += languageCode + ":\n"
-		v := reflect.ValueOf(translationSet)
-
-		for i := 0; i < v.NumField(); i++ {
-			value := v.Field(i).String()
-			if value == "" {
-				output += v.Type().Field(i).Name + "\n"
-			}
-		}
-		output += "\n"
+	cmd := exec.Command("go", "run", "scripts/generate/main.go", "generate", "i18n")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Stdin = os.Stdin
+	if err := cmd.Run(); err != nil {
+		os.Exit(1)
 	}
-	return output
 }

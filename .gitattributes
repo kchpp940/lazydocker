@@ -1,0 +1,5 @@
+docs/keybindings/Keybindings_*.md  linguist-generated=true
+docs/translations_status.md        linguist-generated=true
+docs/assets_manifest.md            linguist-generated=true
+
+vendor/**                          linguist-vendored=true
