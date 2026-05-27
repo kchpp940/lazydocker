@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"log"
 	"os"
@@ -14,7 +13,6 @@ import (
 	"github.com/jesseduffield/lazydocker/pkg/app"
 	"github.com/jesseduffield/lazydocker/pkg/config"
 	"github.com/jesseduffield/lazydocker/pkg/utils"
-	"github.com/jesseduffield/yaml"
 	"github.com/samber/lo"
 )
 
@@ -58,13 +56,12 @@ func main() {
 	flaggy.Parse()
 
 	if configFlag {
-		var buf bytes.Buffer
-		encoder := yaml.NewEncoder(&buf)
-		err := encoder.Encode(config.GetDefaultConfig())
+		defaultConfig := config.GetDefaultConfig()
+		configStr, err := config.SerializeConfig(&defaultConfig)
 		if err != nil {
 			log.Fatal(err.Error())
 		}
-		fmt.Printf("%v\n", buf.String())
+		fmt.Printf("%v\n", configStr)
 		os.Exit(0)
 	}
 
