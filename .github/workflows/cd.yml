@@ -1,27 +1,140 @@
 name: Continuous Delivery
 
+env:
+  GO_VERSION: 1.24
+  GOFLAGS: -mod=vendor
+  CGO_ENABLED: 0
+
 on:
   push:
     tags:
       - "v*"
 
 jobs:
-  goreleaser:
+  pre-release-checks:
+    name: pre-release checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Unshallow repo
         run: git fetch --prune --unshallow
+
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version: 1.24.x
+          go-version: ${{ env.GO_VERSION }}.x
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-cd
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Run format check
+        run: |
+          echo "::group::Running format check"
+          output=$(find . -type f -name '*.go' -not -path "./vendor/*" -exec gofmt -s -d {} \;)
+          if [ -n "$output" ]; then
+            echo "::error::Code formatting issues found"
+            echo "$output"
+            exit 1
+          fi
+          echo "PASS: Code formatting is correct"
+          echo "::endgroup::"
+
+      - name: Run go vet
+        run: |
+          echo "::group::Running go vet"
+          if output=$(go vet ./... 2>&1); then
+            echo "PASS: go vet passed"
+          else
+            echo "::error::go vet found issues"
+            echo "$output"
+            exit 1
+          fi
+          echo "::endgroup::"
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+          args: --timeout=10m
+
+      - name: Run tests
+        run: |
+          echo "::group::Running tests"
+          bash ./test.sh
+          echo "::endgroup::"
+
+      - name: Frontend check (skipped - TUI only)
+        run: |
+          echo "::group::Frontend check"
+          echo "SKIP: This is a terminal UI (TUI) application - no frontend assets to validate"
+          echo "::endgroup::"
+
+      - name: Validate documentation
+        run: |
+          echo "::group::Validating documentation"
+          export XDG_CONFIG_HOME=$(mktemp -d)
+          export CONFIG_DIR=$XDG_CONFIG_HOME/jesseduffield
+          mkdir -p $CONFIG_DIR
+          go run scripts/cheatsheet/main.go check
+          echo "::endgroup::"
+
+      - name: Validate vendor directory
+        run: |
+          echo "::group::Validating vendor directory"
+          go mod vendor
+          if output=$(git diff --exit-code -- vendor -- ':(exclude)*.DS_Store' 2>&1); then
+            echo "PASS: Vendor directory is in sync"
+          else
+            echo "::error::Vendor directory is out of sync"
+            echo "$output"
+            exit 1
+          fi
+          echo "::endgroup::"
+
+  goreleaser:
+    name: goreleaser
+    needs: pre-release-checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unshallow repo
+        run: git fetch --prune --unshallow
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}.x
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-release
+          restore-keys: |
+            ${{ runner.os }}-go-
+
       - name: Run goreleaser
-        uses: goreleaser/goreleaser-action@v1
+        uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
-          version: v1.17.2
-          args: release --clean
+          version: v1.26.2
+          args: release --clean --timeout=60m
         env:
-          GITHUB_TOKEN: ${{secrets.TOKEN_GITHUB}}
+          GITHUB_TOKEN: ${{ secrets.TOKEN_GITHUB }}

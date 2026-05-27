@@ -2,6 +2,8 @@ name: Continuous Integration
 
 env:
   GO_VERSION: 1.24
+  GOFLAGS: -mod=vendor
+  CGO_ENABLED: 0
 
 on:
   push:
@@ -10,118 +12,311 @@ on:
   pull_request:
 
 jobs:
-  ci:
+  fmt:
+    name: 1/8 gofmt
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}.x
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-fmt
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Check code formatting
+        run: |
+          echo "::group::Running gofmt check (make fmt)"
+          output=$(find . -type f -name '*.go' -not -path "./vendor/*" -exec gofmt -s -d {} \;)
+          if [ -n "$output" ]; then
+            echo "::error::Code formatting issues found"
+            echo "$output"
+            echo ""
+            echo "Run 'make fmt-fix' locally to fix formatting issues automatically."
+            exit 1
+          fi
+          echo "PASS: Code formatting is correct"
+          echo "::endgroup::"
+
+  vet:
+    name: 2/8 go vet
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}.x
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-vet
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Run go vet
+        run: |
+          echo "::group::Running go vet (make vet)"
+          if output=$(go vet ./... 2>&1); then
+            echo "PASS: go vet passed"
+          else
+            echo "::error::go vet found issues"
+            echo "$output"
+            exit 1
+          fi
+          echo "::endgroup::"
+
+  lint:
+    name: 3/8 golangci-lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}.x
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-lint
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Cache golangci-lint
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/golangci-lint
+          key: ${{ runner.os }}-golangci-lint-${{ hashFiles('**/.golangci.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-golangci-lint-
+
+      - name: Run golangci-lint (make lint)
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+          args: --timeout=10m
+
+  test:
+    name: 4/8 go test
     strategy:
       fail-fast: false
       matrix:
         os:
           - ubuntu-latest
           - windows-latest
-    name: ci - ${{matrix.os}}
-    runs-on: ${{matrix.os}}
-    env:
-      GOFLAGS: -mod=vendor
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
+
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version: 1.24.x
-      - name: Cache build
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/go-build
-          key: ${{runner.os}}-go-${{hashFiles('**/go.sum')}}-test
-          restore-keys: |
-            ${{runner.os}}-go-
-      - name: Test code
-        run: |
-          bash ./test.sh
-  build:
-    runs-on: ubuntu-latest
-    env:
-      GOFLAGS: -mod=vendor
-      GOARCH: amd64
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v2
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: 1.24.x
-      - name: Cache build
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/go-build
-          key: ${{runner.os}}-go-${{hashFiles('**/go.sum')}}-build
-          restore-keys: |
-            ${{runner.os}}-go-
-      - name: Build linux binary
-        run: |
-          GOOS=linux go build
-      - name: Build windows binary
-        run: |
-          GOOS=windows go build
-      - name: Build darwin binary
-        run: |
-          GOOS=darwin go build
-  check-codebase:
-    runs-on: ubuntu-latest
-    env:
-      GOFLAGS: -mod=vendor
-      GOARCH: amd64
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v2
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: 1.24.x
-      - name: Cache build
+          go-version: ${{ env.GO_VERSION }}.x
+
+      - name: Cache Go modules
         uses: actions/cache@v4
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: ${{runner.os}}-go-${{hashFiles('**/go.sum')}}-build
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-test
           restore-keys: |
-            ${{runner.os}}-go-
-      - name: Check Cheatsheet
+            ${{ runner.os }}-go-
+
+      - name: Run tests (make test)
+        shell: bash
         run: |
-          go run scripts/cheatsheet/main.go check
-      - name: Check Vendor Directory
-        # ensure our vendor directory matches up with our go modules
-        run: |
-          go mod vendor && git diff --exit-code || (echo "Unexpected change to vendor directory. Run 'go mod vendor' locally and commit the changes" && exit 1)
-  lint:
+          echo "::group::Running tests (make test)"
+          bash ./test.sh
+          echo "::endgroup::"
+
+      - name: Upload coverage report
+        if: matrix.os == 'ubuntu-latest' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.txt
+          retention-days: 7
+
+  frontend-check:
+    name: 5/8 frontend check (skipped)
     runs-on: ubuntu-latest
-    env:
-      GOFLAGS: -mod=vendor
     steps:
       - name: Checkout code
-        uses: actions/checkout@v2
+        uses: actions/checkout@v4
+
+      - name: Frontend assets validation (make frontend-check)
+        run: |
+          echo "::group::Validating frontend assets (make frontend-check)"
+          echo "SKIP: This is a terminal UI (TUI) application - no frontend assets to validate"
+          echo "PASS: Frontend check skipped (not applicable)"
+          echo "::endgroup::"
+
+  docs-check:
+    name: 5/8 docs check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
-          go-version: 1.24.x
-      - name: Cache build
+          go-version: ${{ env.GO_VERSION }}.x
+
+      - name: Cache Go modules
         uses: actions/cache@v4
         with:
-          path: ~/.cache/go-build
-          key: ${{runner.os}}-go-${{hashFiles('**/go.sum')}}-test
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-docs
           restore-keys: |
-            ${{runner.os}}-go-
-      - name: Lint
-        uses: golangci/golangci-lint-action@v3.1.0
-        with:
-          version: latest
-      - name: Format code
+            ${{ runner.os }}-go-
+
+      - name: Validate cheatsheets (make docs-check)
         run: |
-          if [ $(find . ! -path "./vendor/*" -name "*.go" -exec gofmt -s -d {} \;|wc -l) -gt 0 ]; then
-           find . ! -path "./vendor/*" -name "*.go" -exec gofmt -s -d {} \;
-           exit 1
+          echo "::group::Validating cheatsheets (make docs-check)"
+          export XDG_CONFIG_HOME=$(mktemp -d)
+          export CONFIG_DIR=$XDG_CONFIG_HOME/jesseduffield
+          mkdir -p $CONFIG_DIR
+          go run scripts/cheatsheet/main.go check
+          echo "PASS: Documentation is up to date"
+          echo "::endgroup::"
+
+  vendor-check:
+    name: 6/8 vendor check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}.x
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-vendor
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Validate vendor directory (make vendor-check)
+        run: |
+          echo "::group::Validating vendor directory (make vendor-check)"
+          go mod vendor
+          if output=$(git diff --exit-code -- vendor -- ':(exclude)*.DS_Store' 2>&1); then
+            echo "PASS: Vendor directory is in sync with go.mod"
+          else
+            echo "::error::Vendor directory is out of sync with go.mod"
+            echo "$output"
+            echo ""
+            echo "Run 'go mod vendor' locally and commit the changes."
+            exit 1
           fi
-      - name: errors
-        run: golangci-lint run
-        if: ${{ failure() }}
+          echo "::endgroup::"
+
+  build-check:
+    name: 7/8 build check
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, darwin, windows]
+        goarch: [amd64, arm64]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}.x
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-build-${{ matrix.goos }}-${{ matrix.goarch }}
+          restore-keys: |
+            ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-build-
+            ${{ runner.os }}-go-
+
+      - name: Build for ${{ matrix.goos }}/${{ matrix.goarch }} (part of make build-all)
+        run: |
+          echo "::group::Building for ${{ matrix.goos }}/${{ matrix.goarch }} (make build-all)"
+          OUTPUT=/dev/null
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            OUTPUT=NUL
+          fi
+          GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -v -o $OUTPUT .
+          echo "PASS: Build successful for ${{ matrix.goos }}/${{ matrix.goarch }}"
+          echo "::endgroup::"
+
+  release-check:
+    name: 8/8 release check
+    runs-on: ubuntu-latest
+    needs: [fmt, vet, lint, test, docs-check, vendor-check, build-check]
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unshallow repo
+        run: git fetch --prune --unshallow
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}.x
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}-release
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Run goreleaser dry run (make release-check)
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: v1.26.2
+          args: release --clean --skip=publish --snapshot --timeout=60m
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
