@@ -143,7 +143,15 @@ func sortContainers(a *commands.Container, b *commands.Container, legacySort boo
 }
 
 func (gui *Gui) renderContainerEnv(container *commands.Container) tasks.TaskFunc {
-	return gui.NewSimpleRenderStringTask(func() string { return gui.containerEnv(container) })
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeOnce,
+		Autoscroll: false,
+		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+		ClearView:  true,
+		RenderFunc: func(ctx context.Context) (string, error) {
+			return gui.containerEnv(container), nil
+		},
+	})
 }
 
 func (gui *Gui) containerEnv(container *commands.Container) string {
@@ -178,7 +186,15 @@ func (gui *Gui) containerEnv(container *commands.Container) string {
 }
 
 func (gui *Gui) renderContainerConfig(container *commands.Container) tasks.TaskFunc {
-	return gui.NewSimpleRenderStringTask(func() string { return gui.containerConfigStr(container) })
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeOnce,
+		Autoscroll: false,
+		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+		ClearView:  true,
+		RenderFunc: func(ctx context.Context) (string, error) {
+			return gui.containerConfigStr(container), nil
+		},
+	})
 }
 
 func (gui *Gui) containerConfigStr(container *commands.Container) string {
@@ -232,36 +248,32 @@ func (gui *Gui) containerConfigStr(container *commands.Container) string {
 }
 
 func (gui *Gui) renderContainerStats(container *commands.Container) tasks.TaskFunc {
-	return gui.NewTickerTask(TickerTaskOpts{
-		Func: func(ctx context.Context, notifyStopped chan struct{}) {
-			contents, err := presentation.RenderStats(gui.Config.UserConfig, container, gui.Views.Main.Width())
-			if err != nil {
-				_ = gui.createErrorPanel(err.Error())
-			}
-
-			gui.reRenderStringMain(contents)
-		},
-		Duration:   time.Second,
-		Before:     func(ctx context.Context) { gui.clearMainView() },
-		Wrap:       false, // wrapping looks bad here so we're overriding the config value
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeTicker,
 		Autoscroll: false,
+		Wrap:       false,
+		ClearView:  true,
+		TickerConfig: &MainViewTickerConfig{
+			Duration: time.Second,
+			RenderFunc: func(ctx context.Context, notifyStopped chan struct{}) (string, error) {
+				return presentation.RenderStats(gui.Config.UserConfig, container, gui.Views.Main.Width())
+			},
+		},
 	})
 }
 
 func (gui *Gui) renderContainerTop(container *commands.Container) tasks.TaskFunc {
-	return gui.NewTickerTask(TickerTaskOpts{
-		Func: func(ctx context.Context, notifyStopped chan struct{}) {
-			contents, err := container.RenderTop(ctx)
-			if err != nil {
-				gui.RenderStringMain(err.Error())
-			}
-
-			gui.reRenderStringMain(contents)
-		},
-		Duration:   time.Second,
-		Before:     func(ctx context.Context) { gui.clearMainView() },
-		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeTicker,
 		Autoscroll: false,
+		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+		ClearView:  true,
+		TickerConfig: &MainViewTickerConfig{
+			Duration: time.Second,
+			RenderFunc: func(ctx context.Context, notifyStopped chan struct{}) (string, error) {
+				return container.RenderTop(ctx)
+			},
+		},
 	})
 }
 

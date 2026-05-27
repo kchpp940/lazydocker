@@ -68,7 +68,7 @@ var _ ISideListPanel = &SideListPanel[int]{}
 
 type IGui interface {
 	HandleClick(v *gocui.View, itemCount int, selectedLine *int, handleSelect func() error) error
-	NewSimpleRenderStringTask(getContent func() string) tasks.TaskFunc
+	NewRenderStringMainTask(getContent func() string) tasks.TaskFunc
 	FocusY(selectedLine int, itemCount int, view *gocui.View)
 	ShouldRefresh(contextKey string) bool
 	GetMainView() *gocui.View
@@ -111,7 +111,9 @@ func (self *SideListPanel[T]) HandleSelect() error {
 		}
 
 		if self.NoItemsMessage != "" {
-			self.Gui.NewSimpleRenderStringTask(func() string { return self.NoItemsMessage })
+			self.Gui.QueueTask(self.Gui.NewRenderStringMainTask(func() string {
+				return self.NoItemsMessage
+			}))
 		}
 
 		return nil

@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/fatih/color"
@@ -96,7 +97,15 @@ func (gui *Gui) getServicesPanel() *panels.SideListPanel[*commands.Service] {
 
 func (gui *Gui) renderServiceContainerConfig(service *commands.Service) tasks.TaskFunc {
 	if service.Container == nil {
-		return gui.NewSimpleRenderStringTask(func() string { return gui.Tr.NoContainer })
+		return gui.NewMainViewTask(MainViewTaskOpts{
+			TaskType:   MainViewTaskTypeOnce,
+			Autoscroll: false,
+			Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+			ClearView:  true,
+			RenderFunc: func(ctx context.Context) (string, error) {
+				return gui.Tr.NoContainer, nil
+			},
+		})
 	}
 
 	return gui.renderContainerConfig(service.Container)
@@ -104,7 +113,15 @@ func (gui *Gui) renderServiceContainerConfig(service *commands.Service) tasks.Ta
 
 func (gui *Gui) renderServiceContainerEnv(service *commands.Service) tasks.TaskFunc {
 	if service.Container == nil {
-		return gui.NewSimpleRenderStringTask(func() string { return gui.Tr.NoContainer })
+		return gui.NewMainViewTask(MainViewTaskOpts{
+			TaskType:   MainViewTaskTypeOnce,
+			Autoscroll: false,
+			Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+			ClearView:  true,
+			RenderFunc: func(ctx context.Context) (string, error) {
+				return gui.Tr.NoContainer, nil
+			},
+		})
 	}
 
 	return gui.renderContainerEnv(service.Container)
@@ -112,32 +129,46 @@ func (gui *Gui) renderServiceContainerEnv(service *commands.Service) tasks.TaskF
 
 func (gui *Gui) renderServiceStats(service *commands.Service) tasks.TaskFunc {
 	if service.Container == nil {
-		return gui.NewSimpleRenderStringTask(func() string { return gui.Tr.NoContainer })
+		return gui.NewMainViewTask(MainViewTaskOpts{
+			TaskType:   MainViewTaskTypeOnce,
+			Autoscroll: false,
+			Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+			ClearView:  true,
+			RenderFunc: func(ctx context.Context) (string, error) {
+				return gui.Tr.NoContainer, nil
+			},
+		})
 	}
 
 	return gui.renderContainerStats(service.Container)
 }
 
 func (gui *Gui) renderServiceTop(service *commands.Service) tasks.TaskFunc {
-	return gui.NewTickerTask(TickerTaskOpts{
-		Func: func(ctx context.Context, notifyStopped chan struct{}) {
-			contents, err := service.RenderTop(ctx)
-			if err != nil {
-				gui.RenderStringMain(err.Error())
-			}
-
-			gui.reRenderStringMain(contents)
-		},
-		Duration:   time.Second,
-		Before:     func(ctx context.Context) { gui.clearMainView() },
-		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeTicker,
 		Autoscroll: false,
+		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+		ClearView:  true,
+		TickerConfig: &MainViewTickerConfig{
+			Duration: time.Second,
+			RenderFunc: func(ctx context.Context, notifyStopped chan struct{}) (string, error) {
+				return service.RenderTop(ctx)
+			},
+		},
 	})
 }
 
 func (gui *Gui) renderServiceLogs(service *commands.Service) tasks.TaskFunc {
 	if service.Container == nil {
-		return gui.NewSimpleRenderStringTask(func() string { return gui.Tr.NoContainerForService })
+		return gui.NewMainViewTask(MainViewTaskOpts{
+			TaskType:   MainViewTaskTypeOnce,
+			Autoscroll: false,
+			Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+			ClearView:  true,
+			RenderFunc: func(ctx context.Context) (string, error) {
+				return gui.Tr.NoContainerForService, nil
+			},
+		})
 	}
 
 	return gui.renderContainerLogsToMain(service.Container)
@@ -170,14 +201,16 @@ func (gui *Gui) handleServiceRemoveMenu(g *gocui.Gui, v *gocui.View) error {
 		return gui.createErrorPanel(gui.Tr.CannotManageNonLocalService)
 	}
 
+	composeCommand := gui.DockerCommand.NewCommandObject(commands.CommandObject{Service: service}).DockerCompose
+
 	options := []*commandOption{
 		{
 			description: gui.Tr.Remove,
-			command:     gui.DockerCommand.BuildComposeCommand(service, nil, "rm", "--stop", "--force", service.Name),
+			command:     fmt.Sprintf("%s rm --stop --force %s", composeCommand, service.Name),
 		},
 		{
 			description: gui.Tr.RemoveWithVolumes,
-			command:     gui.DockerCommand.BuildComposeCommand(service, nil, "rm", "--stop", "--force", "-v", service.Name),
+			command:     fmt.Sprintf("%s rm --stop --force -v %s", composeCommand, service.Name),
 		},
 	}
 

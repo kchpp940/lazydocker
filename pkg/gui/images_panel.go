@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -66,10 +67,14 @@ func (gui *Gui) getImagesPanel() *panels.SideListPanel[*commands.Image] {
 }
 
 func (gui *Gui) renderImageConfigTask(image *commands.Image) tasks.TaskFunc {
-	return gui.NewRenderStringTask(RenderStringTaskOpts{
-		GetStrContent: func() string { return gui.imageConfigStr(image) },
-		Autoscroll:    false,
-		Wrap:          false, // don't care what your config is this page is ugly without wrapping
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeOnce,
+		Autoscroll: false,
+		Wrap:       false,
+		ClearView:  true,
+		RenderFunc: func(ctx context.Context) (string, error) {
+			return gui.imageConfigStr(image), nil
+		},
 	})
 }
 

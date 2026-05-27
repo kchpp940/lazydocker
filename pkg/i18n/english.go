@@ -136,22 +136,6 @@ type TranslationSet struct {
 	FocusImages     string
 	FocusVolumes    string
 	FocusNetworks   string
-
-	ProfilesTitle        string
-	ActiveProfile        string
-	NoActiveProfile      string
-	NoProfilesSaved      string
-	SavedProfiles        string
-	ProfileKeybindings   string
-	SwitchProfile        string
-	CreateProfile        string
-	DeleteProfile        string
-	CurrentlyActive      string
-	ClearActiveProfile   string
-	SwitchProfileTitle   string
-	CreateProfileTitle   string
-	DeleteProfileTitle   string
-	ConfirmDeleteProfile string
 }
 
 func englishSet() TranslationSet {
@@ -295,21 +279,5 @@ func englishSet() TranslationSet {
 		FocusImages:     "focus images panel",
 		FocusVolumes:    "focus volumes panel",
 		FocusNetworks:   "focus networks panel",
-
-		ProfilesTitle:        "Profiles",
-		ActiveProfile:        "Active Profile",
-		NoActiveProfile:      "No active profile",
-		NoProfilesSaved:      "No profiles saved",
-		SavedProfiles:        "Saved Profiles",
-		ProfileKeybindings:   "Profile Keybindings",
-		SwitchProfile:        "switch profile",
-		CreateProfile:        "create profile from current",
-		DeleteProfile:        "delete profile",
-		CurrentlyActive:      "active",
-		ClearActiveProfile:   "Clear active profile",
-		SwitchProfileTitle:   "Switch Profile",
-		CreateProfileTitle:   "Create Profile",
-		DeleteProfileTitle:   "Delete Profile",
-		ConfirmDeleteProfile: "Are you sure you want to delete profile '%s'?",
 	}
 }

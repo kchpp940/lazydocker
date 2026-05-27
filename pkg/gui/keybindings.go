@@ -149,7 +149,6 @@ func (gui *Gui) GetInitialKeybindings() []*Binding {
 			Handler:     gui.handleViewAllLogs,
 			Description: gui.Tr.ViewLogs,
 		},
-
 		{
 			ViewName: "menu",
 			Key:      gocui.KeyEsc,

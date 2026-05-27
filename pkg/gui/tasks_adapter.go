@@ -32,70 +32,49 @@ type TickerTaskOpts struct {
 }
 
 func (gui *Gui) NewRenderStringTask(opts RenderStringTaskOpts) tasks.TaskFunc {
-	taskOpts := TaskOpts{
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeOnce,
 		Autoscroll: opts.Autoscroll,
 		Wrap:       opts.Wrap,
-		Func: func(ctx context.Context) {
-			gui.RenderStringMain(opts.GetStrContent())
+		ClearView:  true,
+		RenderFunc: func(ctx context.Context) (string, error) {
+			return opts.GetStrContent(), nil
 		},
-	}
-
-	return gui.NewTask(taskOpts)
-}
-
-// assumes it's cheap to obtain the content (otherwise we would pass a function that returns the content)
-func (gui *Gui) NewSimpleRenderStringTask(getContent func() string) tasks.TaskFunc {
-	return gui.NewRenderStringTask(RenderStringTaskOpts{
-		GetStrContent: getContent,
-		Autoscroll:    false,
-		Wrap:          gui.Config.UserConfig.Gui.WrapMainPanel,
 	})
 }
 
-func (gui *Gui) NewTask(opts TaskOpts) tasks.TaskFunc {
-	return func(ctx context.Context) {
-		mainView := gui.Views.Main
-		mainView.Autoscroll = opts.Autoscroll
-		mainView.Wrap = opts.Wrap
-
-		opts.Func(ctx)
-	}
+func (gui *Gui) NewSimpleRenderStringTask(getContent func() string) tasks.TaskFunc {
+	return gui.NewRenderStringMainTask(getContent)
 }
 
-// NewTickerTask is a convenience function for making a new task that repeats some action once per e.g. second
-// the before function gets called after the lock is obtained, but before the ticker starts.
-// if you handle a message on the stop channel in f() you need to send a message on the notifyStopped channel because returning is not sufficient. Here, unlike in a regular task, simply returning means we're now going to wait till the next tick to run again.
-func (gui *Gui) NewTickerTask(opts TickerTaskOpts) tasks.TaskFunc {
-	notifyStopped := make(chan struct{}, 10)
-
-	task := func(ctx context.Context) {
-		if opts.Before != nil {
-			opts.Before(ctx)
-		}
-		tickChan := time.NewTicker(opts.Duration)
-		defer tickChan.Stop()
-		// calling f first so that we're not waiting for the first tick
-		opts.Func(ctx, notifyStopped)
-		for {
-			select {
-			case <-notifyStopped:
-				gui.Log.Info("exiting ticker task due to notifyStopped channel")
-				return
-			case <-ctx.Done():
-				gui.Log.Info("exiting ticker task due to stopped channel")
-				return
-			case <-tickChan.C:
-				gui.Log.Info("running ticker task again")
-				opts.Func(ctx, notifyStopped)
-			}
-		}
-	}
-
-	taskOpts := TaskOpts{
+func (gui *Gui) NewTask(opts TaskOpts) tasks.TaskFunc {
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeStream,
 		Autoscroll: opts.Autoscroll,
 		Wrap:       opts.Wrap,
-		Func:       task,
-	}
+		ClearView:  false,
+		StreamConfig: &MainViewStreamConfig{
+			StreamFunc: func(ctx context.Context, notifyStopped chan struct{}) error {
+				opts.Func(ctx)
+				return nil
+			},
+		},
+	})
+}
 
-	return gui.NewTask(taskOpts)
+func (gui *Gui) NewTickerTask(opts TickerTaskOpts) tasks.TaskFunc {
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeTicker,
+		Autoscroll: opts.Autoscroll,
+		Wrap:       opts.Wrap,
+		ClearView:  opts.Before != nil,
+		Before:     opts.Before,
+		TickerConfig: &MainViewTickerConfig{
+			Duration: opts.Duration,
+			RenderFunc: func(ctx context.Context, notifyStopped chan struct{}) (string, error) {
+				opts.Func(ctx, notifyStopped)
+				return "", nil
+			},
+		},
+	})
 }

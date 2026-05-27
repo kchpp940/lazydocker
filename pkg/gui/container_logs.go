@@ -17,49 +17,52 @@ import (
 )
 
 func (gui *Gui) renderContainerLogsToMain(container *commands.Container) tasks.TaskFunc {
-	return gui.NewTickerTask(TickerTaskOpts{
-		Func: func(ctx context.Context, notifyStopped chan struct{}) {
-			gui.renderContainerLogsToMainAux(container, ctx, notifyStopped)
-		},
-		Duration: time.Millisecond * 200,
-		// TODO: see why this isn't working (when switching from Top tab to Logs tab in the services panel, the tops tab's content isn't removed)
-		Before:     func(ctx context.Context) { gui.clearMainView() },
-		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeStream,
 		Autoscroll: true,
+		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+		ClearView:  true,
+		StreamConfig: &MainViewStreamConfig{
+			StreamFunc: func(ctx context.Context, notifyStopped chan struct{}) error {
+				return gui.renderContainerLogsStream(container, ctx, notifyStopped)
+			},
+		},
 	})
 }
 
-func (gui *Gui) renderContainerLogsToMainAux(container *commands.Container, ctx context.Context, notifyStopped chan struct{}) {
-	gui.clearMainView()
-	defer func() {
-		notifyStopped <- struct{}{}
-	}()
-
-	mainView := gui.Views.Main
-
-	if err := gui.writeContainerLogs(container, ctx, mainView); err != nil {
-		gui.Log.Error(err)
-	}
-
-	// if we are here because the task has been stopped, we should return
-	// if we are here then the container must have exited, meaning we should wait until it's back again before
-	ticker := time.NewTicker(time.Millisecond * 100)
-	defer ticker.Stop()
+func (gui *Gui) renderContainerLogsStream(container *commands.Container, ctx context.Context, notifyStopped chan struct{}) error {
 	for {
 		select {
 		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			result, err := container.Inspect()
-			if err != nil {
-				// if we get an error, then the container has probably been removed so we'll get out of here
-				gui.Log.Error(err)
-				return
-			}
-			if result.State.Running {
-				return
+			return nil
+		default:
+		}
+
+		mainView := gui.Views.Main
+		if err := gui.writeContainerLogs(container, ctx, mainView); err != nil {
+			gui.Log.Error(err)
+		}
+
+		ticker := time.NewTicker(time.Millisecond * 100)
+	waitLoop:
+		for {
+			select {
+			case <-ctx.Done():
+				ticker.Stop()
+				return nil
+			case <-ticker.C:
+				result, err := container.Inspect()
+				if err != nil {
+					ticker.Stop()
+					return err
+				}
+				if result.State.Running {
+					gui.clearMainView()
+					break waitLoop
+				}
 			}
 		}
+		ticker.Stop()
 	}
 }
 

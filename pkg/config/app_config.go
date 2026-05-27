@@ -15,6 +15,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/OpenPeeDeeP/xdg"
@@ -500,6 +501,11 @@ func NewAppConfig(name, version, commit, date string, buildSource string, debugg
 	userConfig, err := loadUserConfigWithDefaults(configDir)
 	if err != nil {
 		return nil, err
+	}
+
+	// Pass compose files as individual -f flags to docker compose
+	if len(composeFiles) > 0 {
+		userConfig.CommandTemplates.DockerCompose += " -f " + strings.Join(composeFiles, " -f ")
 	}
 
 	appConfig := &AppConfig{

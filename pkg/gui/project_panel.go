@@ -138,7 +138,15 @@ func (gui *Gui) getSelectedProjectName() string {
 }
 
 func (gui *Gui) renderCredits(_project *commands.Project) tasks.TaskFunc {
-	return gui.NewSimpleRenderStringTask(func() string { return gui.creditsStr() })
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeOnce,
+		Autoscroll: false,
+		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+		ClearView:  true,
+		RenderFunc: func(ctx context.Context) (string, error) {
+			return gui.creditsStr(), nil
+		},
+	})
 }
 
 func (gui *Gui) creditsStr() string {
@@ -159,50 +167,72 @@ func (gui *Gui) creditsStr() string {
 }
 
 func (gui *Gui) renderAllLogs(project *commands.Project) tasks.TaskFunc {
-	return gui.NewTask(TaskOpts{
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeStream,
 		Autoscroll: true,
 		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
-		Func: func(ctx context.Context) {
-			gui.clearMainView()
+		ClearView:  true,
+		StreamConfig: &MainViewStreamConfig{
+			StreamFunc: func(ctx context.Context, notifyStopped chan struct{}) error {
+				cmd := gui.OSCommand.RunCustomCommand(
+					utils.ApplyTemplate(
+						gui.Config.UserConfig.CommandTemplates.AllLogs,
+						gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project}),
+					),
+				)
 
-			cmd := gui.OSCommand.RunCustomCommand(
-				utils.ApplyTemplate(
-					gui.Config.UserConfig.CommandTemplates.AllLogs,
-					gui.DockerCommand.NewCommandObject(commands.CommandObject{Project: project}),
-				),
-			)
+				cmd.Stdout = gui.Views.Main
+				cmd.Stderr = gui.Views.Main
 
-			cmd.Stdout = gui.Views.Main
-			cmd.Stderr = gui.Views.Main
-
-			gui.OSCommand.PrepareForChildren(cmd)
-			_ = cmd.Start()
-
-			go func() {
-				<-ctx.Done()
-				if err := gui.OSCommand.Kill(cmd); err != nil {
-					gui.Log.Error(err)
+				gui.OSCommand.PrepareForChildren(cmd)
+				if err := cmd.Start(); err != nil {
+					return err
 				}
-			}()
 
-			_ = cmd.Wait()
+				go func() {
+					<-ctx.Done()
+					if err := gui.OSCommand.Kill(cmd); err != nil {
+						gui.Log.Error(err)
+					}
+				}()
+
+				return cmd.Wait()
+			},
 		},
 	})
 }
 
 func (gui *Gui) renderDockerComposeConfig(project *commands.Project) tasks.TaskFunc {
 	if !gui.DockerCommand.InDockerComposeProject {
-		return gui.NewSimpleRenderStringTask(func() string {
-			return "Compose config is only available when launched from a docker-compose project directory"
+		return gui.NewMainViewTask(MainViewTaskOpts{
+			TaskType:   MainViewTaskTypeOnce,
+			Autoscroll: false,
+			Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+			ClearView:  true,
+			RenderFunc: func(ctx context.Context) (string, error) {
+				return "Compose config is only available when launched from a docker-compose project directory", nil
+			},
 		})
 	}
 	if project != nil && project.Name != gui.DockerCommand.LocalProjectName && gui.DockerCommand.LocalProjectName != "" {
-		return gui.NewSimpleRenderStringTask(func() string {
-			return "Compose config is not available for non-local projects"
+		return gui.NewMainViewTask(MainViewTaskOpts{
+			TaskType:   MainViewTaskTypeOnce,
+			Autoscroll: false,
+			Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+			ClearView:  true,
+			RenderFunc: func(ctx context.Context) (string, error) {
+				return "Compose config is not available for non-local projects", nil
+			},
 		})
 	}
-	return gui.NewSimpleRenderStringTask(func() string {
-		return utils.ColoredYamlString(gui.DockerCommand.DockerComposeConfigForProject(project))
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeOnce,
+		Autoscroll: false,
+		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+		ClearView:  true,
+		RenderFunc: func(ctx context.Context) (string, error) {
+			return utils.ColoredYamlString(gui.DockerCommand.DockerComposeConfigForProject(project)), nil
+		},
 	})
 }
 

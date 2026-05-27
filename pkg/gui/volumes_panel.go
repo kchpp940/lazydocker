@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/fatih/color"
@@ -54,7 +55,15 @@ func (gui *Gui) getVolumesPanel() *panels.SideListPanel[*commands.Volume] {
 }
 
 func (gui *Gui) renderVolumeConfig(volume *commands.Volume) tasks.TaskFunc {
-	return gui.NewSimpleRenderStringTask(func() string { return gui.volumeConfigStr(volume) })
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeOnce,
+		Autoscroll: false,
+		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+		ClearView:  true,
+		RenderFunc: func(ctx context.Context) (string, error) {
+			return gui.volumeConfigStr(volume), nil
+		},
+	})
 }
 
 func (gui *Gui) volumeConfigStr(volume *commands.Volume) string {

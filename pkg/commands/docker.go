@@ -21,7 +21,6 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 	"github.com/imdario/mergo"
-	"github.com/jesseduffield/lazydocker/pkg/commands/compose"
 	"github.com/jesseduffield/lazydocker/pkg/commands/ssh"
 	"github.com/jesseduffield/lazydocker/pkg/config"
 	"github.com/jesseduffield/lazydocker/pkg/i18n"
@@ -49,10 +48,6 @@ type DockerCommand struct {
 	ServiceMutex     deadlock.Mutex
 
 	Closers []io.Closer
-
-	// ComposeCommandProvider is the central source for generating docker compose commands.
-	// All layers should use this provider instead of building command strings manually.
-	ComposeCommandProvider *compose.CommandProvider
 }
 
 var _ io.Closer = &DockerCommand{}
@@ -73,49 +68,23 @@ type CommandObject struct {
 	Project       *Project
 }
 
-// NewCommandObject takes a command object and returns a default command object with the passed command object merged in.
-// The DockerCompose field is always built through GetComposeCommandForTemplate, ensuring
-// consistent flag ordering and avoiding manual string concatenation.
+// NewCommandObject takes a command object and returns a default command object with the passed command object merged in
 func (c *DockerCommand) NewCommandObject(obj CommandObject) CommandObject {
-	defaultObj := CommandObject{}
+	defaultObj := CommandObject{DockerCompose: c.Config.UserConfig.CommandTemplates.DockerCompose}
 	_ = mergo.Merge(&defaultObj, obj)
 
-	defaultObj.DockerCompose = c.GetComposeCommandForTemplate(obj.Service, obj.Project)
+	// When operating on a specific project, include -p flag so that
+	// docker compose targets the correct project.
+	hasProjectFlag := strings.Contains(defaultObj.DockerCompose, " -p ")
+	if !hasProjectFlag {
+		if obj.Service != nil && obj.Service.ProjectName != "" {
+			defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Service.ProjectName)
+		} else if obj.Project != nil && obj.Project.Name != "" {
+			defaultObj.DockerCompose = fmt.Sprintf("%s -p %s", defaultObj.DockerCompose, obj.Project.Name)
+		}
+	}
 
 	return defaultObj
-}
-
-// BuildComposeCommand builds a docker compose command with the given subcommand and arguments.
-// It uses ComposeCommandProvider to ensure consistent flag ordering and avoids
-// manual string concatenation. The project name is derived from the service or project.
-//
-// Example: BuildComposeCommand(service, "rm", "--stop", "--force")
-// Result: "docker compose -p myproject -f base.yml rm --stop --force"
-func (c *DockerCommand) BuildComposeCommand(service *Service, project *Project, subcommand ...string) string {
-	var targetProjectName string
-	if service != nil && service.ProjectName != "" {
-		targetProjectName = service.ProjectName
-	} else if project != nil && project.Name != "" {
-		targetProjectName = project.Name
-	}
-
-	cmd := c.ComposeCommandProvider.NewCommandForProject(targetProjectName)
-	return cmd.BuildSubcommand(subcommand...)
-}
-
-// GetComposeCommandForTemplate returns the docker compose command string to use in templates.
-// This is the centralized source for the {{ .DockerCompose }} placeholder value.
-// It ensures consistent flag ordering across all command templates.
-func (c *DockerCommand) GetComposeCommandForTemplate(service *Service, project *Project) string {
-	var targetProjectName string
-	if service != nil && service.ProjectName != "" {
-		targetProjectName = service.ProjectName
-	} else if project != nil && project.Name != "" {
-		targetProjectName = project.Name
-	}
-
-	cmd := c.ComposeCommandProvider.NewCommandForProject(targetProjectName)
-	return cmd.Build()
 }
 
 // newDockerClient creates a Docker client with the given host.
@@ -134,7 +103,7 @@ func newDockerClient(dockerHost string) (*client.Client, error) {
 }
 
 // NewDockerCommand it runs docker commands
-func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.TranslationSet, appConfig *config.AppConfig, errorChan chan error, composeFiles []string) (*DockerCommand, error) {
+func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.TranslationSet, config *config.AppConfig, errorChan chan error) (*DockerCommand, error) {
 	dockerHost, err := determineDockerHost()
 	if err != nil {
 		ogLog.Printf("> could not determine host %v", err)
@@ -168,24 +137,18 @@ func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.Translat
 		Log:                    log,
 		OSCommand:              osCommand,
 		Tr:                     tr,
-		Config:                 appConfig,
+		Config:                 config,
 		Client:                 cli,
 		ErrorChan:              errorChan,
 		InDockerComposeProject: true,
 		Closers:                []io.Closer{tunnelCloser},
 	}
 
-	dockerCommand.setDockerComposeCommand(appConfig)
-
-	dockerCommand.ComposeCommandProvider = compose.NewCommandProvider(
-		appConfig.UserConfig.CommandTemplates.DockerCompose,
-		composeFiles,
-		appConfig.ProjectName,
-	)
+	dockerCommand.setDockerComposeCommand(config)
 
 	err = osCommand.RunCommand(
 		utils.ApplyTemplate(
-			appConfig.UserConfig.CommandTemplates.CheckDockerComposeConfig,
+			config.UserConfig.CommandTemplates.CheckDockerComposeConfig,
 			dockerCommand.NewCommandObject(CommandObject{}),
 		),
 	)
@@ -198,8 +161,8 @@ func NewDockerCommand(log *logrus.Entry, osCommand *OSCommand, tr *i18n.Translat
 	// local project so the project/services panels still appear and filtering
 	// is applied. Inside a compose dir, LocalProjectName is derived from
 	// container labels later in RefreshContainersAndServices.
-	if !dockerCommand.InDockerComposeProject && appConfig.ProjectName != "" {
-		dockerCommand.LocalProjectName = appConfig.ProjectName
+	if !dockerCommand.InDockerComposeProject && config.ProjectName != "" {
+		dockerCommand.LocalProjectName = config.ProjectName
 	}
 
 	return dockerCommand, nil
@@ -276,6 +239,7 @@ func (c *DockerCommand) RefreshContainersAndServices(currentContainers []*Contai
 	services := c.GetServicesFromContainers(containers)
 
 	var composeServices []*Service
+	// Allow getting compose services if we're in a compose project directory
 	if c.InDockerComposeProject {
 		composeServices, err = c.GetServices()
 		if err != nil {
@@ -283,6 +247,10 @@ func (c *DockerCommand) RefreshContainersAndServices(currentContainers []*Contai
 		}
 	}
 
+	// Determine the local project name before merging services, since
+	// mergeServices needs it. We match compose service names against container
+	// labels to handle cases where the project name differs from the directory
+	// name (e.g. a `name:` directive in the compose file).
 	if c.LocalProjectName == "" && c.InDockerComposeProject && composeServices != nil {
 		for _, ctr := range containers {
 			if ctr.ProjectName == "" || ctr.ServiceName == "" {
@@ -298,6 +266,7 @@ func (c *DockerCommand) RefreshContainersAndServices(currentContainers []*Contai
 				break
 			}
 		}
+		// Fall back to directory name (if available)
 		if c.LocalProjectName == "" && c.Config.ProjectDir != "" {
 			c.LocalProjectName = filepath.Base(c.Config.ProjectDir)
 		}
@@ -470,14 +439,11 @@ func (c *DockerCommand) GetServices() ([]*Service, error) {
 		return nil, nil
 	}
 
-	output, err := c.OSCommand.RunCommandWithOutput(c.BuildComposeCommand(nil, nil, "config", "--services"))
+	composeCommand := c.Config.UserConfig.CommandTemplates.DockerCompose
+	output, err := c.OSCommand.RunCommandWithOutput(fmt.Sprintf("%s config --services", composeCommand))
 	if err != nil {
 		return nil, err
 	}
-
-	// output looks like:
-	// service1
-	// service2
 
 	lines := utils.SplitLines(output)
 	services := make([]*Service, len(lines))

@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"strconv"
 
 	"github.com/fatih/color"
@@ -48,7 +49,15 @@ func (gui *Gui) getNetworksPanel() *panels.SideListPanel[*commands.Network] {
 }
 
 func (gui *Gui) renderNetworkConfig(network *commands.Network) tasks.TaskFunc {
-	return gui.NewSimpleRenderStringTask(func() string { return gui.networkConfigStr(network) })
+	return gui.NewMainViewTask(MainViewTaskOpts{
+		TaskType:   MainViewTaskTypeOnce,
+		Autoscroll: false,
+		Wrap:       gui.Config.UserConfig.Gui.WrapMainPanel,
+		ClearView:  true,
+		RenderFunc: func(ctx context.Context) (string, error) {
+			return gui.networkConfigStr(network), nil
+		},
+	})
 }
 
 func (gui *Gui) networkConfigStr(network *commands.Network) string {
